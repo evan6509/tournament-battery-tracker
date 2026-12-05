@@ -21,10 +21,10 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: ./test.sh
+      - run: ./scripts/android-sdk.sh
       - run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
           mkdir -p check-classes
-          javac --release 8 -classpath "${ANDROID_HOME}/platforms/android-35/android.jar" -d check-classes $(find src -name '*.java' | sort)
+          javac --release 8 -classpath "$ANDROID_JAR" -d check-classes $(find src -name '*.java' | sort)
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: test
@@ -37,6 +37,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - run: ./scripts/android-sdk.sh
       - name: Build and publish a newer stable version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -57,13 +58,12 @@ jobs:
           fi
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
           python3 scripts/release.py validate "$RUNNER_TEMP/releases.json"
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
           umask 077
           export SIGNING_KEYSTORE="$RUNNER_TEMP/tournament-signing.p12"
           trap 'rm -f "$SIGNING_KEYSTORE"' EXIT
           printf '%s' "$BATTERY_SIGNING_KEYSTORE_B64" | base64 --decode > "$SIGNING_KEYSTORE"
           printf '%s\n' "$BATTERY_SIGNING_PASSWORD" | ./build.sh
-          BT="$ANDROID_HOME/build-tools/35.0.0"
+          BT="$BUILD_TOOLS"
           cert=$("$BT/apksigner" verify --print-certs build/Tournament-Battery.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
           [[ "$cert" == "$BATTERY_SIGNING_CERT" ]] || { echo 'Signing certificate does not match the installed app.'; exit 1; }
           apk="build/Tournament-Battery-Direct-$tag.apk"
