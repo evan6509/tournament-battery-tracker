@@ -28,7 +28,7 @@ public final class Reporter extends Service {
         status="Starting tablet monitoring"; startForeground(42,note());
         reset();history.clear();reading=null;
         SharedPreferences p=getSharedPreferences("setup",MODE_PRIVATE);
-        final String key=p.getString("key","");
+        final String key=p.getString(p.getBoolean("qr_reporter",false)?"tablet_qr_token":"key","");
         final int slot=p.getInt("slot",1);
         final String name=p.getString("label","Tablet "+slot);
         if(!Protocol.valid(key)){status="Enter the event code";stopSelf();return START_NOT_STICKY;}
