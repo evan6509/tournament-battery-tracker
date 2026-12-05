@@ -1,14 +1,15 @@
 name: Android build and release
 on:
   pull_request:
-  push:
     branches: [main]
+  push:
+    branches: [main, codex/development]
   workflow_dispatch:
 
 permissions:
   contents: read
 concurrency:
-  group: battery-direct-${{ github.ref == 'refs/heads/main' && 'release' || github.run_id }}
+  group: battery-tracker-${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && 'publish' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -21,6 +22,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: ./test.sh
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - run: ./scripts/android-sdk.sh
       - run: |
           mkdir -p check-classes
@@ -33,39 +35,71 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - run: ./scripts/android-sdk.sh
-      - name: Build and publish a newer stable version
+      - name: Assign next release version from GitHub history
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          BATTERY_SIGNING_KEYSTORE_B64: ${{ secrets.BATTERY_SIGNING_KEYSTORE_B64 }}
-          BATTERY_SIGNING_PASSWORD: ${{ secrets.BATTERY_SIGNING_PASSWORD }}
-          BATTERY_SIGNING_CERT: ${{ vars.BATTERY_SIGNING_CERT }}
         run: |
           set -euo pipefail
-          version=$(python3 scripts/release.py version)
-          tag="v$version"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $tag already exists. No release changes."
-            exit 0
-          fi
-          if [[ -z "$BATTERY_SIGNING_KEYSTORE_B64" || -z "$BATTERY_SIGNING_PASSWORD" || -z "$BATTERY_SIGNING_CERT" ]]; then
-            echo "::notice::Release signing not configured; source tests passed. Publish an externally signed APK instead."
-            exit 0
-          fi
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
-          python3 scripts/release.py validate "$RUNNER_TEMP/releases.json"
+          python3 scripts/release.py "$RUNNER_TEMP/releases.json" "$GITHUB_SHA" --output "$GITHUB_OUTPUT"
+      - name: Check release key availability
+        if: steps.plan.outputs.skip != 'true'
+        id: signing
+        env:
+          APK_KEY: ${{ secrets.BATTERY_SIGNING_KEYSTORE_B64 }}
+          APK_PASSWORD: ${{ secrets.BATTERY_SIGNING_PASSWORD }}
+          BATTERY_SIGNING_CERT: ${{ vars.BATTERY_SIGNING_CERT }}
+        run: |
+          if [[ -n "$APK_KEY" && -n "$APK_PASSWORD" && -n "$BATTERY_SIGNING_CERT" ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            echo "::notice::Next release ${{ steps.plan.outputs.tag }} was assigned, but signing is not configured. No release was created."
+          fi
+      - if: steps.signing.outputs.ready == 'true'
+        run: ./scripts/android-sdk.sh
+      - name: Sign and publish
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_KEY: ${{ secrets.BATTERY_SIGNING_KEYSTORE_B64 }}
+          APK_PASSWORD: ${{ secrets.BATTERY_SIGNING_PASSWORD }}
+          BATTERY_SIGNING_CERT: ${{ vars.BATTERY_SIGNING_CERT }}
+          RELEASE_TAG: ${{ steps.plan.outputs.tag }}
+          RELEASE_CODE: ${{ steps.plan.outputs.code }}
+          PREVIOUS_TAG: ${{ steps.plan.outputs.previous }}
+        run: |
+          set -euo pipefail
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" != "$GITHUB_SHA" ]]; then
+            echo 'A newer main commit is queued; skipping this stale run.'
+            exit 0
+          fi
           umask 077
           export SIGNING_KEYSTORE="$RUNNER_TEMP/tournament-signing.p12"
           trap 'rm -f "$SIGNING_KEYSTORE"' EXIT
-          printf '%s' "$BATTERY_SIGNING_KEYSTORE_B64" | base64 --decode > "$SIGNING_KEYSTORE"
-          printf '%s\n' "$BATTERY_SIGNING_PASSWORD" | ./build.sh
-          BT="$BUILD_TOOLS"
-          cert=$("$BT/apksigner" verify --print-certs build/Tournament-Battery.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          printf '%s' "$APK_KEY" | base64 --decode > "$SIGNING_KEYSTORE"
+          printf '%s\n' "$APK_PASSWORD" | ./build.sh
+          cert=$("$BUILD_TOOLS/apksigner" verify --print-certs build/Tournament-Battery.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
           [[ "$cert" == "$BATTERY_SIGNING_CERT" ]] || { echo 'Signing certificate does not match the installed app.'; exit 1; }
-          apk="build/Tournament-Battery-Direct-$tag.apk"
+          apk="build/Tournament-Battery-Direct-$RELEASE_TAG.apk"
           mv build/Tournament-Battery.apk "$apk"
-          gh release create "$tag" "$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --notes-file ".github/release-notes/$tag.md"
+          notes=".github/release-notes/$RELEASE_TAG.md"
+          {
+            if [[ -f "$notes" ]]; then
+              cat "$notes"
+            elif [[ -n "$PREVIOUS_TAG" ]]; then
+              printf 'Changes since %s:\n\n' "$PREVIOUS_TAG"
+              git log --first-parent --format='- %s' "$PREVIOUS_TAG..$GITHUB_SHA"
+            else
+              git log -1 --format='- %s' "$GITHUB_SHA"
+            fi
+            printf '\n<!-- battery-version-code: %s -->\n<!-- battery-source-sha: %s -->\n' "$RELEASE_CODE" "$GITHUB_SHA"
+          } > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$RELEASE_TAG" "$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
