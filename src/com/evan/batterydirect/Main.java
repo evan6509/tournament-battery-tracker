@@ -40,6 +40,22 @@ public final class Main extends Activity {
     private String code="";
     private String discoveryStatus="";
     private int epoch,selection=Selection.ALL;
+    private final List<AgeLabel> ageLabels = new ArrayList<>();
+    private long nextStaleAt = Long.MAX_VALUE;
+
+    private static final class AgeLabel {
+        final TextView view;
+        final long receivedAt;
+        final String beforeAge, afterAge;
+        AgeLabel(TextView view, long receivedAt, String beforeAge, String afterAge) {
+            this.view=view;this.receivedAt=receivedAt;this.beforeAge=beforeAge;this.afterAge=afterAge;
+        }
+        void update(long now) {
+            String line=beforeAge+ReadingAge.label(now,receivedAt)+afterAge;
+            if(!android.text.TextUtils.equals(view.getText(),line))view.setText(line);
+        }
+    }
+
     private static final class Peer {
         final NsdServiceInfo info;
         final int slot;
@@ -61,7 +77,7 @@ public final class Main extends Activity {
         root.setOrientation(1);root.setPadding(dp(16),dp(16),dp(16),dp(24));root.setBackgroundColor(0xfff3f6fb);
         scroll.addView(root);setContentView(scroll);
         if(Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((v,in)->{android.graphics.Insets bars=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(dp(16)+bars.left,dp(16)+bars.top,dp(16)+bars.right,dp(24)+bars.bottom);return in;});
-        root.addView(text("Tournament Battery Direct",25));root.addView(text("Same Wi‑Fi • No server or IP setup",15));
+        root.addView(text("Tournament Battery Direct",25));
         RadioGroup role=new RadioGroup(this);role.setOrientation(RadioGroup.HORIZONTAL);root.addView(role);
         dash=new RadioButton(this);dash.setId(View.generateViewId());dash.setText("Dashboard");role.addView(dash);
         tab=new RadioButton(this);tab.setId(View.generateViewId());tab.setText("Tablet");role.addView(tab);
@@ -320,12 +336,13 @@ public final class Main extends Activity {
         io.execute(()->{
             Protocol.Reading r=null;try{r=Protocol.read(address,port,token);}catch(Exception ignored){}
             final Protocol.Reading result=r;
+            final long receivedAt=SystemClock.elapsedRealtime();
             ui.post(()->{
                 if(mark!=epoch)return;
                 peer.busy=false;
                 if(!Selection.picked(selection,peer.slot))return;
                 if(result!=null && peer.present && result.slot==peer.slot){
-                    peer.data=result;peer.seen=SystemClock.elapsedRealtime();
+                    peer.data=result;peer.seen=receivedAt;
                     String pref=selectionKey(code)+"_label_"+peer.slot;
                     if(!result.label.equals(p.getString(pref,"")))p.edit().putString(pref,result.label).apply();
                 }
@@ -334,14 +351,27 @@ public final class Main extends Activity {
             });
         });
     }
-    @Override public void onStart(){super.onStart();visible=true;begin();ui.post(tick);}
-    @Override public void onStop(){visible=false;ui.removeCallbacks(tick);stopDiscovery();super.onStop();}
+    @Override public void onStart(){
+        super.onStart();visible=true;begin();ui.post(pollTick);ui.post(displayTick);
+    }
+    @Override public void onStop(){
+        visible=false;ui.removeCallbacks(pollTick);ui.removeCallbacks(displayTick);stopDiscovery();super.onStop();
+    }
     @Override public void onDestroy(){io.shutdownNow();updates.shutdownNow();super.onDestroy();}
-    private final Runnable tick=new Runnable(){public void run(){
+    private final Runnable pollTick=new Runnable(){public void run(){
+        if(!visible)return;
+        if(watch){nextResolve();for(Peer peer:peers.values())poll(peer);}
+        ui.postDelayed(this,8000);
+    }};
+    private final Runnable displayTick=new Runnable(){public void run(){
         if(!visible)return;
         if(tab.isChecked())status.setText(Reporter.status);
-        else if(watch){nextResolve();for(Peer peer:peers.values())poll(peer);show();}
-        ui.postDelayed(this,tab.isChecked()?1000:8000);
+        else if(watch){
+            long now=SystemClock.elapsedRealtime();
+            if(now>=nextStaleAt)show();
+            else for(AgeLabel age:ageLabels)age.update(now);
+        }
+        ui.postDelayed(this,1000);
     }};
     private void checkUpdates(){
         String pending=p.getString("pending_update","");
@@ -462,9 +492,15 @@ public final class Main extends Activity {
     private void show(){
         if(!watch)return;
         long now=SystemClock.elapsedRealtime();
+        ageLabels.clear();nextStaleAt=Long.MAX_VALUE;
         Peer[] selected=new Peer[17];int[] copies=new int[17];
         for(Peer peer:peers.values())if(peer.data!=null){
-            int i=peer.data.slot;if(now-peer.seen<35000)copies[i]++;
+            int i=peer.data.slot;
+            if(!Selection.picked(selection,i))continue;
+            if(ReadingAge.fresh(now,peer.seen)){
+                copies[i]++;
+                nextStaleAt=Math.min(nextStaleAt,peer.seen+ReadingAge.STALE_AFTER_MS);
+            }
             if(selected[i]==null||peer.seen>selected[i].seen)selected[i]=peer;
         }
         List<Integer> slots=new ArrayList<>();int online=0,low=0;
@@ -476,13 +512,15 @@ public final class Main extends Activity {
             Peer peer=selected[i];
             String title=peer==null?"Tablet "+i:peer.data.label+"  •  #"+i;
             TextView name=text(title,17);name.setPadding(dp(12),dp(8),dp(12),0);
-            String line="Not seen";
+            TextView detail=text("Not seen",14);detail.setPadding(dp(12),0,dp(12),dp(8));
             if(peer!=null){
-                Protocol.Reading d=peer.data;long age=Math.max(0,(now-peer.seen)/1000);
-                line=(copies[i]>1?"DUPLICATE SLOT • ":copies[i]==0?"STALE • ":"")+d.level+"% • "+(d.plugged?"Plugged in":"On battery")+" • "+(age<60?age+"s":age/60+"m")+" ago";
-                if(d.delta!=101)line+=" • "+(d.delta>0?"+":"")+d.delta+" pts (recent)";
+                Protocol.Reading d=peer.data;
+                String prefix=(copies[i]>1?"DUPLICATE SLOT • ":copies[i]==0?"STALE • ":"")+d.level+"% • "+
+                    (d.plugged?"Plugged in":"On battery")+" • ";
+                String suffix=d.delta==101?"":" • "+(d.delta>0?"+":"")+d.delta+" pts (recent)";
+                AgeLabel age=new AgeLabel(detail,peer.seen,prefix,suffix);
+                ageLabels.add(age);age.update(now);
             }
-            TextView detail=text(line,14);detail.setPadding(dp(12),0,dp(12),dp(8));
             if(peer!=null&&(copies[i]!=1||(peer.data.level<=20&&!peer.data.plugged)))detail.setTextColor(0xff9b3416);
             LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setBackgroundColor(Color.WHITE);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);
