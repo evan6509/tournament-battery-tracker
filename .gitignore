@@ -1,0 +1,9 @@
+/build/
+/deliver/
+/tooling/
+/test-classes/
+*.apk
+*.p12
+*.jks
+*.keystore
+*.pass

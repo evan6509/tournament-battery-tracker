@@ -1,0 +1,321 @@
+package com.evan.batterydirect;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.nsd.*;
+import android.os.*;
+import android.net.Uri;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.*;
+import android.widget.*;
+import java.net.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+@SuppressWarnings("deprecation")
+public final class Main extends Activity {
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final ExecutorService updates=Executors.newSingleThreadExecutor();
+    private final ExecutorService io=Executors.newFixedThreadPool(8);
+    private SharedPreferences p;
+    private NsdManager nsd;
+    private NsdManager.DiscoveryListener discovery;
+    private NsdManager.ResolveListener resolve;
+    private final TreeMap<String,Peer> peers=new TreeMap<>();
+    private RadioButton dash,tab;
+    private EditText key,slot,label;
+    private TextView status;
+    private LinearLayout root,rows;
+    private Button generate,picker,updateButton;
+    private boolean watch,visible;
+    private String code="";
+    private String discoveryStatus="";
+    private int epoch,selection=Selection.ALL;
+    private static final class Peer {
+        final NsdServiceInfo info;
+        final int slot;
+        InetAddress address;
+        int port;
+        boolean busy, present=true;
+        long seen,resolveAfter;
+        Protocol.Reading data;
+        Peer(NsdServiceInfo i,int s){info=i;slot=s;}
+    }
+    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private TextView text(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(0xff14243a);return v;}
+    private EditText field(String hint,String value,int type,int limit){EditText v=new EditText(this);v.setHint(hint);v.setSingleLine(true);v.setInputType(type);v.setText(value);v.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(limit)});root.addView(v);return v;}
+    private Button button(LinearLayout bar,String name,Runnable task){Button b=new Button(this);b.setText(name);b.setAllCaps(false);b.setOnClickListener(v->task.run());bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);p=getSharedPreferences("setup",MODE_PRIVATE);nsd=getSystemService(NsdManager.class);
+        if(!p.contains("id"))p.edit().putString("id",UUID.randomUUID().toString().substring(0,8)).apply();
+        ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true);root=new LinearLayout(this);
+        root.setOrientation(1);root.setPadding(dp(16),dp(16),dp(16),dp(24));root.setBackgroundColor(0xfff3f6fb);
+        scroll.addView(root);setContentView(scroll);
+        if(Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((v,in)->{android.graphics.Insets bars=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(dp(16)+bars.left,dp(16)+bars.top,dp(16)+bars.right,dp(24)+bars.bottom);return in;});
+        root.addView(text("Tournament Battery Direct",25));root.addView(text("Same Wi‑Fi • No server or IP setup",15));
+        RadioGroup role=new RadioGroup(this);role.setOrientation(RadioGroup.HORIZONTAL);root.addView(role);
+        dash=new RadioButton(this);dash.setId(View.generateViewId());dash.setText("Dashboard");role.addView(dash);
+        tab=new RadioButton(this);tab.setId(View.generateViewId());tab.setText("Tablet");role.addView(tab);
+        key=field("Shared event code",p.getString("key",""),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,16);
+        slot=field("Tablet number (1–16)",String.valueOf(p.getInt("slot",1)),InputType.TYPE_CLASS_NUMBER,2);
+        label=field("Optional label (e.g. Skills 2)",p.getString("label",""),InputType.TYPE_CLASS_TEXT,48);
+        LinearLayout bar=new LinearLayout(this);root.addView(bar);
+        button(bar,"Start",this::start);
+        generate=button(bar,"New code",()->{if(watch)stopWatch();key.setText(Protocol.newKey());status.setText("Enter this same code on all tablets, then tap Start.");});
+        button(bar,"Stop",()->{stopWatch();stopService(new Intent(this,Reporter.class));status.setText("Stopped");});
+        LinearLayout selectBar=new LinearLayout(this);root.addView(selectBar);
+        picker=button(selectBar,"Choose tablets",this::chooseTablets);
+        updateButton=button(selectBar,"Check for updates",this::checkUpdates);
+        status=text("",15);status.setPadding(0,dp(12),0,dp(8));root.addView(status);
+        rows=new LinearLayout(this);rows.setOrientation(1);root.addView(rows);
+        role.setOnCheckedChangeListener((g,id)->{boolean t=id==tab.getId();if(t)stopWatch();slot.setVisibility(t?0:8);label.setVisibility(t?0:8);generate.setVisibility(t?8:0);picker.setVisibility(t?8:0);rows.setVisibility(t?8:0);status.setText(t?Reporter.status:"Generate an event code, then tap Start");});
+        role.check(p.getBoolean("tablet",false)?tab.getId():dash.getId());
+    }
+    void start(){
+        String k=key.getText().toString().trim();
+        if(!Protocol.valid(k)){status.setText("Enter the 16-character event code from the phone.");return;}
+        if(tab.isChecked()){
+            int i=0;try{i=Integer.parseInt(slot.getText().toString());}catch(NumberFormatException ignored){}
+            if(i<1||i>16){status.setText("Choose a tablet number from 1 to 16.");return;}
+            String l=label.getText().toString().trim();if(l.isEmpty())l="Tablet "+i;
+            p.edit().putBoolean("tablet",true).putString("key",k).putInt("slot",i).putString("label",l).apply();
+            if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},1);
+            startForegroundService(new Intent(this,Reporter.class));status.setText("Starting monitoring…");
+        }else{
+            stopService(new Intent(this,Reporter.class));
+            stopWatch();peers.clear();code=k;watch=true;selection=p.getInt(Selection.storageKey(code),Selection.ALL)&Selection.ALL;
+            p.edit().putBoolean("tablet",false).putString("key",k).apply();
+            begin();show();
+        }
+    }
+    private void begin(){
+        if(!watch||!visible||discovery!=null)return;
+        final String group=Protocol.group(code);
+        discoveryStatus="Looking for tablets on this Wi‑Fi";
+        discovery=new NsdManager.DiscoveryListener(){
+            public void onDiscoveryStarted(String type){}
+            public void onDiscoveryStopped(String type){}
+            public void onStartDiscoveryFailed(String type,int n){ui.post(()->{if(discovery==this){discovery=null;discoveryStatus="Discovery failed ("+n+"). Check Wi‑Fi.";show();}});}
+            public void onStopDiscoveryFailed(String type,int n){}
+            public void onServiceFound(NsdServiceInfo i){ui.post(()->{
+                if(discovery!=this)return;
+                int slot=Selection.slotOf(i.getServiceName(),group);
+                if(slot==0)return;
+                Peer known=peers.get(i.getServiceName());
+                if(known==null&&peers.size()<64)peers.put(i.getServiceName(),new Peer(i,slot));
+                else if(known!=null){known.present=true;known.address=null;known.resolveAfter=0;}
+                nextResolve();
+            });}
+            public void onServiceLost(NsdServiceInfo i){ui.post(()->{
+                if(discovery!=this)return;Peer peer=peers.get(i.getServiceName());
+                if(peer!=null){peer.present=false;peer.address=null;}
+            });}
+        };
+        try{nsd.discoverServices(Protocol.TYPE,NsdManager.PROTOCOL_DNS_SD,discovery);}
+        catch(RuntimeException ex){discovery=null;discoveryStatus="Could not start discovery. Check Wi‑Fi.";}
+    }
+    private void stopDiscovery(){
+        epoch++;
+        if(discovery!=null){NsdManager.DiscoveryListener old=discovery;discovery=null;try{nsd.stopServiceDiscovery(old);}catch(RuntimeException ignored){}}
+        for(Peer peer:peers.values()){peer.busy=false;peer.present=false;peer.address=null;peer.resolveAfter=0;}
+    }
+    private void stopWatch(){watch=false;stopDiscovery();}
+    void nextResolve(){
+        if(resolve!=null||!visible||!watch)return;
+        long now=SystemClock.elapsedRealtime();
+        for(Peer peer:peers.values()){
+            if(!Selection.picked(selection,peer.slot)||!peer.present||peer.address!=null||peer.resolveAfter>now)continue;
+            final int marker=epoch;
+            resolve=new NsdManager.ResolveListener(){
+                public void onResolveFailed(NsdServiceInfo i,int err){complete(null);}
+                public void onServiceResolved(NsdServiceInfo i){complete(i);}
+                void complete(NsdServiceInfo i){ui.post(()->{
+                    if(resolve!=this)return;resolve=null;
+                    if(marker==epoch&&peer.present){
+                        if(i==null||i.getHost()==null)peer.resolveAfter=SystemClock.elapsedRealtime()+10000;
+                        else{peer.address=i.getHost();peer.port=i.getPort();poll(peer);}
+                    }
+                    nextResolve();
+                });}
+            };
+            try{nsd.resolveService(peer.info,resolve);}catch(RuntimeException e){resolve=null;peer.resolveAfter=now+10000;}
+            return;
+        }
+    }
+    private void poll(Peer peer){
+        if(!Selection.picked(selection,peer.slot)||peer.address==null||peer.busy||!peer.present)return;
+        int mark=epoch,port=peer.port;
+        InetAddress address=peer.address;
+        String token=code;peer.busy=true;
+        io.execute(()->{
+            Protocol.Reading r=null;try{r=Protocol.read(address,port,token);}catch(Exception ignored){}
+            final Protocol.Reading result=r;
+            ui.post(()->{
+                if(mark!=epoch)return;
+                peer.busy=false;
+                if(!Selection.picked(selection,peer.slot))return;
+                if(result!=null && peer.present && result.slot==peer.slot){
+                    peer.data=result;peer.seen=SystemClock.elapsedRealtime();
+                    String pref=Selection.storageKey(code)+"_label_"+peer.slot;
+                    if(!result.label.equals(p.getString(pref,"")))p.edit().putString(pref,result.label).apply();
+                }
+                else {peer.address=null;peer.resolveAfter=SystemClock.elapsedRealtime()+7500;}
+                if(visible&&watch)show();
+            });
+        });
+    }
+    @Override public void onStart(){super.onStart();visible=true;begin();ui.post(tick);}
+    @Override public void onStop(){visible=false;ui.removeCallbacks(tick);stopDiscovery();super.onStop();}
+    @Override public void onDestroy(){io.shutdownNow();updates.shutdownNow();super.onDestroy();}
+    private final Runnable tick=new Runnable(){public void run(){
+        if(!visible)return;
+        if(tab.isChecked())status.setText(Reporter.status);
+        else if(watch){nextResolve();for(Peer peer:peers.values())poll(peer);show();}
+        ui.postDelayed(this,tab.isChecked()?1000:8000);
+    }};
+    private void checkUpdates(){
+        String pending=p.getString("pending_update","");
+        if(!pending.isEmpty()&&Updates.staged(this).isFile()){
+            new AlertDialog.Builder(this).setTitle("Downloaded update "+pending)
+                .setMessage("Install the verified download or check GitHub for a newer version.")
+                .setPositiveButton("Install",(d,w)->installUpdate(pending))
+                .setNeutralButton("Check again",(d,w)->lookupUpdate()).setNegativeButton("Later",null).show();
+        }else lookupUpdate();
+    }
+    private void lookupUpdate(){
+        updateButton.setEnabled(false);
+        updates.execute(()->{try{
+            Updates.Release latest=Updates.latest();String installed=Updates.installed(this);
+            ui.post(()->{
+                if(isDestroyed())return;updateButton.setEnabled(true);
+                if(!ReleaseRules.newer(latest.tag,installed)){
+                    new AlertDialog.Builder(this).setMessage("You're up to date ("+installed+").").setPositiveButton("OK",null).show();
+                    return;
+                }
+                new AlertDialog.Builder(this).setTitle("Update "+latest.tag+" available")
+                    .setMessage(latest.notes.isEmpty()?"Download the new version from GitHub?":latest.notes)
+                    .setPositiveButton("Download",(d,w)->downloadUpdate(latest)).setNegativeButton("Later",null).show();
+            });
+        }catch(Exception e){updateError(e);}});
+    }
+    private void downloadUpdate(Updates.Release r){
+        updateButton.setEnabled(false);updateButton.setText("Downloading…");
+        updates.execute(()->{try{
+            Updates.download(this,r);
+            p.edit().putString("pending_update",r.tag).apply();
+            ui.post(()->{
+                if(isDestroyed())return;
+                updateButton.setEnabled(true);updateButton.setText("Check for updates");
+                new AlertDialog.Builder(this).setTitle("Update verified")
+                    .setMessage("Install "+r.tag+" now? Android will ask you to confirm.")
+                    .setPositiveButton("Install",(d,w)->installUpdate(r.tag)).setNegativeButton("Later",null).show();
+            });
+        }catch(Exception e){updateError(e);}});
+    }
+    private void updateError(Exception e){
+        ui.post(()->{
+            if(isDestroyed())return;updateButton.setEnabled(true);updateButton.setText("Check for updates");
+            String detail=e instanceof java.net.UnknownHostException||e instanceof java.net.SocketTimeoutException?"Couldn't reach GitHub. You can still monitor tablets offline.":e.getMessage();
+            new AlertDialog.Builder(this).setTitle("Update unavailable").setMessage(detail==null?"Try again when online.":detail).setPositiveButton("OK",null).show();
+        });
+    }
+    private void installUpdate(String tag){
+        if(!getPackageManager().canRequestPackageInstalls()){
+            new AlertDialog.Builder(this).setTitle("Allow app updates")
+                .setMessage("In Android settings, allow Tournament Battery Direct to install unknown apps. Then return here and tap Check for updates → Install.")
+                .setPositiveButton("Open settings",(d,w)->{
+                    try{startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}
+                    catch(RuntimeException e){updateError(e);}
+                }).setNegativeButton("Later",null).show();
+            return;
+        }
+        updates.execute(()->{try{
+            String installed=Updates.installed(this);
+            if(!ReleaseRules.newer(tag,installed)){
+                p.edit().remove("pending_update").apply();Updates.staged(this).delete();
+                ui.post(()->{if(!isDestroyed())lookupUpdate();});return;
+            }
+            Updates.verify(this,Updates.staged(this),tag);
+            ui.post(()->{
+                if(isDestroyed())return;
+                Uri apk=Uri.parse("content://"+getPackageName()+".update/"+Updates.FILE);
+                Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(apk,"application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try{startActivity(intent);}catch(RuntimeException e){updateError(e);}
+            });
+        }catch(Exception e){updateError(e);}});
+    }
+    private void chooseTablets(){
+        String k=key.getText().toString().trim();
+        if(!Protocol.valid(k)){status.setText("Enter or generate an event code first.");return;}
+        final String store=Selection.storageKey(k);
+        final int[] draft={p.getInt(store,Selection.ALL)&Selection.ALL};
+        String[] names=new String[16];boolean[] checked=new boolean[16];
+        for(int i=1;i<=16;i++){
+            String label=p.getString(store+"_label_"+i,"Tablet "+i);
+            boolean discovered=false;
+            if(k.equals(code))for(Peer peer:peers.values())if(peer.slot==i&&peer.present){discovered=true;break;}
+            names[i-1]="#"+i+"  "+label+(discovered?"  •  Discovered":"");
+            checked[i-1]=Selection.picked(draft[0],i);
+        }
+        AlertDialog dialog=new AlertDialog.Builder(this)
+            .setTitle("Choose tablets to monitor")
+            .setMultiChoiceItems(names,checked,(d,index,on)->{
+                int bit=Selection.bit(index+1);if(on)draft[0]|=bit;else draft[0]&=~bit;
+            })
+            .setNeutralButton("Clear all",null)
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Save picks",(d,w)->{
+                p.edit().putInt(store,draft[0]).apply();
+                if(k.equals(code)){
+                    int changed=selection^draft[0];selection=draft[0];
+                    for(Peer peer:peers.values())if(Selection.picked(changed,peer.slot)){
+                        peer.data=null;peer.seen=0;peer.resolveAfter=0;
+                    }
+                    nextResolve();for(Peer peer:peers.values())poll(peer);show();
+                }else status.setText("Picks saved. Tap Start to open the dashboard.");
+            }).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+            boolean clear=draft[0]!=0;draft[0]=clear?0:Selection.ALL;
+            for(int i=0;i<16;i++)dialog.getListView().setItemChecked(i,!clear);
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText(clear?"Select all":"Clear all");
+        }));
+        dialog.show();
+        if(draft[0]==0)dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText("Select all");
+    }
+    private void show(){
+        if(!watch)return;
+        long now=SystemClock.elapsedRealtime();
+        Peer[] selected=new Peer[17];int[] copies=new int[17];
+        for(Peer peer:peers.values())if(peer.data!=null){
+            int i=peer.data.slot;if(now-peer.seen<35000)copies[i]++;
+            if(selected[i]==null||peer.seen>selected[i].seen)selected[i]=peer;
+        }
+        List<Integer> slots=new ArrayList<>();int online=0,low=0;
+        for(int i=1;i<=16;i++){if(!Selection.picked(selection,i))continue;slots.add(i);if(copies[i]>0){online++;if(selected[i].data.level<=20&&!selected[i].data.plugged)low++;}}
+        status.setText(slots.isEmpty()?"No tablets selected":online+" / "+slots.size()+" selected reachable • "+low+" low"+(online==0?"\n"+discoveryStatus:""));
+        slots.sort(Comparator.comparingInt((Integer i)->copies[i]>1?0:selected[i]==null?4:copies[i]==0?1:selected[i].data.level<=20&&!selected[i].data.plugged?2:3).thenComparingInt(i->i));
+        rows.removeAllViews();
+        for(int i:slots){
+            Peer peer=selected[i];
+            String title=peer==null?"Tablet "+i:peer.data.label+"  •  #"+i;
+            TextView name=text(title,17);name.setPadding(dp(12),dp(8),dp(12),0);
+            String line="Not seen";
+            if(peer!=null){
+                Protocol.Reading d=peer.data;long age=Math.max(0,(now-peer.seen)/1000);
+                line=(copies[i]>1?"DUPLICATE SLOT • ":copies[i]==0?"STALE • ":"")+d.level+"% • "+(d.plugged?"Plugged in":"On battery")+" • "+(age<60?age+"s":age/60+"m")+" ago";
+                if(d.delta!=101)line+=" • "+(d.delta>0?"+":"")+d.delta+" pts (recent)";
+            }
+            TextView detail=text(line,14);detail.setPadding(dp(12),0,dp(12),dp(8));
+            if(peer!=null&&(copies[i]!=1||(peer.data.level<=20&&!peer.data.plugged)))detail.setTextColor(0xff9b3416);
+            LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setBackgroundColor(Color.WHITE);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);
+            rows.addView(card,lp);card.addView(name);card.addView(detail);
+        }
+    }
+}

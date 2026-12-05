@@ -1,0 +1,71 @@
+name: Android build and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: battery-direct-${{ github.ref == 'refs/heads/main' && 'release' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: ./test.sh
+      - run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          mkdir -p check-classes
+          javac --release 8 -classpath "${ANDROID_HOME}/platforms/android-35/android.jar" -d check-classes $(find src -name '*.java' | sort)
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build and publish a newer stable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BATTERY_SIGNING_KEYSTORE_B64: ${{ secrets.BATTERY_SIGNING_KEYSTORE_B64 }}
+          BATTERY_SIGNING_PASSWORD: ${{ secrets.BATTERY_SIGNING_PASSWORD }}
+          BATTERY_SIGNING_CERT: ${{ vars.BATTERY_SIGNING_CERT }}
+        run: |
+          set -euo pipefail
+          version=$(python3 scripts/release.py version)
+          tag="v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists. No release changes."
+            exit 0
+          fi
+          if [[ -z "$BATTERY_SIGNING_KEYSTORE_B64" || -z "$BATTERY_SIGNING_PASSWORD" || -z "$BATTERY_SIGNING_CERT" ]]; then
+            echo "::notice::Release signing not configured; source tests passed. Publish an externally signed APK instead."
+            exit 0
+          fi
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          python3 scripts/release.py validate "$RUNNER_TEMP/releases.json"
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          umask 077
+          export SIGNING_KEYSTORE="$RUNNER_TEMP/tournament-signing.p12"
+          trap 'rm -f "$SIGNING_KEYSTORE"' EXIT
+          printf '%s' "$BATTERY_SIGNING_KEYSTORE_B64" | base64 --decode > "$SIGNING_KEYSTORE"
+          printf '%s\n' "$BATTERY_SIGNING_PASSWORD" | ./build.sh
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          cert=$("$BT/apksigner" verify --print-certs build/Tournament-Battery.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          [[ "$cert" == "$BATTERY_SIGNING_CERT" ]] || { echo 'Signing certificate does not match the installed app.'; exit 1; }
+          apk="build/Tournament-Battery-Direct-$tag.apk"
+          mv build/Tournament-Battery.apk "$apk"
+          gh release create "$tag" "$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --notes-file ".github/release-notes/$tag.md"

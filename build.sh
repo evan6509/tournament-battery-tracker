@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+: "${ANDROID_JAR:=${ANDROID_HOME:-}/platforms/android-35/android.jar}"
+: "${BUILD_TOOLS:=${ANDROID_HOME:-}/build-tools/35.0.0}"
+: "${SIGNING_KEYSTORE:?Set SIGNING_KEYSTORE to a private Android signing keystore}"
+: "${SIGNING_ALIAS:=tournament}"
+mkdir -p build/classes build/dex
+"$BUILD_TOOLS/aapt2" link -o build/base.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml
+javac --release 8 -classpath "$ANDROID_JAR" -d build/classes $(find src -name '*.java' | sort)
+"$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" --output build/dex $(find build/classes -name '*.class' | sort)
+cp build/base.apk build/unaligned.apk
+(cd build/dex && zip -q -X ../unaligned.apk classes.dex)
+"$BUILD_TOOLS/zipalign" -f 4 build/unaligned.apk build/aligned.apk
+"$BUILD_TOOLS/apksigner" sign --ks "$SIGNING_KEYSTORE" --ks-key-alias "$SIGNING_ALIAS" --out build/Tournament-Battery.apk build/aligned.apk
+"$BUILD_TOOLS/apksigner" verify --verbose build/Tournament-Battery.apk
