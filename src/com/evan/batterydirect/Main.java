@@ -31,7 +31,7 @@ public final class Main extends Activity {
     private final TreeMap<String,Peer> peers=new TreeMap<>();
     private RadioButton dash,tab;
     private EditText key,slot,label;
-    private CheckBox allowAwake;
+    private CheckBox autoAwake,allowAwake,allowEventAwake;
     private TextView status;
     private LinearLayout root,rows;
     private Button generate,picker,updateButton,scan,pairings,showQr,notificationSettings;
@@ -88,11 +88,21 @@ public final class Main extends Activity {
         if(p.getBoolean("tablet",false)&&p.getBoolean("qr_reporter",false))key.setText("");
         slot=field("Tablet number (1–16)",String.valueOf(p.getInt("slot",1)),InputType.TYPE_CLASS_NUMBER,2);
         label=field("Optional label (e.g. Skills 2)",p.getString("label",""),InputType.TYPE_CLASS_TEXT,48);
+        autoAwake=new CheckBox(this);
+        autoAwake.setText("Keep screen awake on battery while reporting");
+        autoAwake.setChecked(p.getBoolean(Reporter.AUTO_AWAKE,true));
+        autoAwake.setOnCheckedChangeListener((v,on)->p.edit().putBoolean(Reporter.AUTO_AWAKE,on).apply());
+        root.addView(autoAwake);
         allowAwake=new CheckBox(this);
-        allowAwake.setText("Allow Stay awake from the paired phone");
+        allowAwake.setText("Allow Stay awake from the QR-paired phone");
         allowAwake.setChecked(p.getBoolean(Reporter.ALLOW_AWAKE,false));
         allowAwake.setOnCheckedChangeListener((v,on)->p.edit().putBoolean(Reporter.ALLOW_AWAKE,on).apply());
         root.addView(allowAwake);
+        allowEventAwake=new CheckBox(this);
+        allowEventAwake.setText("Allow Stay awake from devices with the event code");
+        allowEventAwake.setChecked(p.getBoolean(Reporter.ALLOW_EVENT_AWAKE,false));
+        allowEventAwake.setOnCheckedChangeListener((v,on)->p.edit().putBoolean(Reporter.ALLOW_EVENT_AWAKE,on).apply());
+        root.addView(allowEventAwake);
         LinearLayout bar=new LinearLayout(this);root.addView(bar);
         button(bar,"Start",this::start);
         generate=button(bar,"New code",()->{if(watch)stopWatch();key.setText(Protocol.newKey());status.setText("Enter this same code on all tablets, then tap Start.");});
@@ -107,7 +117,7 @@ public final class Main extends Activity {
         showQr=button(qrBar,"Show pairing QR",this::showPairing);
         status=text("",15);status.setPadding(0,dp(12),0,dp(8));root.addView(status);
         rows=new LinearLayout(this);rows.setOrientation(1);root.addView(rows);
-        role.setOnCheckedChangeListener((g,id)->{boolean t=id==tab.getId();if(t)stopWatch();slot.setVisibility(t?0:8);label.setVisibility(t?0:8);allowAwake.setVisibility(t?0:8);generate.setVisibility(t?8:0);picker.setVisibility(t?8:0);notificationSettings.setVisibility(t?0:8);scan.setVisibility(t?8:0);pairings.setVisibility(t?8:0);showQr.setVisibility(t?0:8);rows.setVisibility(t?8:0);status.setText(t?Reporter.displayStatus():"Scan a tablet QR, or use an event code.");});
+        role.setOnCheckedChangeListener((g,id)->{boolean t=id==tab.getId();if(t)stopWatch();slot.setVisibility(t?0:8);label.setVisibility(t?0:8);autoAwake.setVisibility(t?0:8);allowAwake.setVisibility(t?0:8);allowEventAwake.setVisibility(t?0:8);generate.setVisibility(t?8:0);picker.setVisibility(t?8:0);notificationSettings.setVisibility(t?0:8);scan.setVisibility(t?8:0);pairings.setVisibility(t?8:0);showQr.setVisibility(t?0:8);rows.setVisibility(t?8:0);status.setText(t?Reporter.displayStatus():"Scan a tablet QR, or use an event code.");});
         role.check(p.getBoolean("tablet",false)?tab.getId():dash.getId());
     }
     void start(){
@@ -388,7 +398,7 @@ public final class Main extends Activity {
                     if(!peer.data.label.equals(p.getString(pref,"")))p.edit().putString(pref,peer.data.label).apply();
                     if(command!=AwakeProtocol.QUERY){
                         if(result.state==AwakeProtocol.SCREEN_OFF)message("Turn on and unlock tablet #"+peer.slot+" before enabling Stay awake.");
-                        else if(result.state==AwakeProtocol.OPT_IN)message("Enable Stay awake on the QR-paired tablet first.");
+                        else if(result.state==AwakeProtocol.OPT_IN)message("Enable remote Stay awake on the tablet first.");
                         else if(result.state==AwakeProtocol.UNAVAILABLE)message("Tablet #"+peer.slot+" couldn’t hold its screen awake.");
                     }
                 }
@@ -408,8 +418,9 @@ public final class Main extends Activity {
     private void requestAwake(Peer peer,int copies,boolean on){
         if(!watch||copies!=1||peer.address==null||!peer.present||
             !ReadingAge.fresh(SystemClock.elapsedRealtime(),peer.seen)||peer.awakeSending)return;
-        if(peer.awakeState==AwakeProtocol.OPT_IN){message("Pair by QR and allow Stay awake on the tablet first.");return;}
-        if(peer.awakeState==AwakeProtocol.UNSUPPORTED)return;
+        if(peer.data==null)return;
+        if(peer.awakeState==AwakeProtocol.OPT_IN){message("Enable Stay awake and remote control on the tablet first.");return;}
+        if(!DashboardAwakePolicy.allowRequest(peer.data.plugged,peer.awakeState,on))return;
         peer.pendingAwake=on?AwakeProtocol.ENABLE:AwakeProtocol.DISABLE;
         peer.awakeSending=true;poll(peer);show();
     }
@@ -588,11 +599,17 @@ public final class Main extends Activity {
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);
             rows.addView(card,lp);card.addView(name);card.addView(detail);
             if(peer!=null&&peer.awakeState!=AwakeProtocol.UNSUPPORTED){
+                if(!DashboardAwakePolicy.showSwitch(peer.data.plugged,peer.awakeState)){
+                    TextView awakeInfo=text(peer.data.plugged?"Screen timeout managed by Android on power":
+                        "Stay awake: allow remote control on tablet",14);
+                    awakeInfo.setPadding(dp(12),0,dp(12),dp(8));
+                    card.addView(awakeInfo);
+                    continue;
+                }
                 Switch awake=new Switch(this);
-                awake.setText(peer.awakeState==AwakeProtocol.OPT_IN?"Stay awake (enable on QR-paired tablet)":
-                    peer.awakeSending?"Stay awake (waiting for tablet)":"Stay awake");
+                awake.setText(peer.awakeSending?"Stay awake (waiting for tablet)":"Stay awake");
                 awake.setChecked(peer.awakeState==AwakeProtocol.ON);
-                awake.setEnabled(copies[i]==1&&peer.present&&peer.address!=null&&!peer.awakeSending&&peer.awakeState!=AwakeProtocol.OPT_IN);
+                awake.setEnabled(copies[i]==1&&peer.present&&peer.address!=null&&!peer.awakeSending);
                 awake.setContentDescription("Tablet "+i+": "+awake.getText());
                 awake.setPadding(dp(12),0,dp(12),0);
                 awake.setMinHeight(dp(48));
