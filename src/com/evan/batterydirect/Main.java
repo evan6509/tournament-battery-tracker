@@ -31,6 +31,7 @@ public final class Main extends Activity {
     private final TreeMap<String,Peer> peers=new TreeMap<>();
     private RadioButton dash,tab;
     private EditText key,slot,label;
+    private CheckBox allowAwake;
     private TextView status;
     private LinearLayout root,rows;
     private Button generate,picker,updateButton,scan,pairings,showQr;
@@ -64,6 +65,8 @@ public final class Main extends Activity {
         boolean busy, present=true;
         long seen,resolveAfter;
         Protocol.Reading data;
+        int awakeState=AwakeProtocol.UNSUPPORTED, pendingAwake=AwakeProtocol.QUERY;
+        boolean legacy,awakeSending;
         Peer(NsdServiceInfo i,int s){info=i;slot=s;}
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -85,6 +88,11 @@ public final class Main extends Activity {
         if(p.getBoolean("tablet",false)&&p.getBoolean("qr_reporter",false))key.setText("");
         slot=field("Tablet number (1–16)",String.valueOf(p.getInt("slot",1)),InputType.TYPE_CLASS_NUMBER,2);
         label=field("Optional label (e.g. Skills 2)",p.getString("label",""),InputType.TYPE_CLASS_TEXT,48);
+        allowAwake=new CheckBox(this);
+        allowAwake.setText("Allow Stay awake from the paired phone");
+        allowAwake.setChecked(p.getBoolean(Reporter.ALLOW_AWAKE,false));
+        allowAwake.setOnCheckedChangeListener((v,on)->p.edit().putBoolean(Reporter.ALLOW_AWAKE,on).apply());
+        root.addView(allowAwake);
         LinearLayout bar=new LinearLayout(this);root.addView(bar);
         button(bar,"Start",this::start);
         generate=button(bar,"New code",()->{if(watch)stopWatch();key.setText(Protocol.newKey());status.setText("Enter this same code on all tablets, then tap Start.");});
@@ -98,7 +106,7 @@ public final class Main extends Activity {
         showQr=button(qrBar,"Show pairing QR",this::showPairing);
         status=text("",15);status.setPadding(0,dp(12),0,dp(8));root.addView(status);
         rows=new LinearLayout(this);rows.setOrientation(1);root.addView(rows);
-        role.setOnCheckedChangeListener((g,id)->{boolean t=id==tab.getId();if(t)stopWatch();slot.setVisibility(t?0:8);label.setVisibility(t?0:8);generate.setVisibility(t?8:0);picker.setVisibility(t?8:0);scan.setVisibility(t?8:0);pairings.setVisibility(t?8:0);showQr.setVisibility(t?0:8);rows.setVisibility(t?8:0);status.setText(t?Reporter.status:"Scan a tablet QR, or use an event code.");});
+        role.setOnCheckedChangeListener((g,id)->{boolean t=id==tab.getId();if(t)stopWatch();slot.setVisibility(t?0:8);label.setVisibility(t?0:8);allowAwake.setVisibility(t?0:8);generate.setVisibility(t?8:0);picker.setVisibility(t?8:0);scan.setVisibility(t?8:0);pairings.setVisibility(t?8:0);showQr.setVisibility(t?0:8);rows.setVisibility(t?8:0);status.setText(t?Reporter.displayStatus():"Scan a tablet QR, or use an event code.");});
         role.check(p.getBoolean("tablet",false)?tab.getId():dash.getId());
     }
     void start(){
@@ -289,12 +297,12 @@ public final class Main extends Activity {
                 if(slot==0)return;
                 Peer known=peers.get(i.getServiceName());
                 if(known==null&&peers.size()<64)peers.put(i.getServiceName(),new Peer(i,slot));
-                else if(known!=null){known.present=true;known.address=null;known.resolveAfter=0;}
+                else if(known!=null){known.present=true;known.address=null;known.resolveAfter=0;known.legacy=false;}
                 nextResolve();
             });}
             public void onServiceLost(NsdServiceInfo i){ui.post(()->{
                 if(discovery!=this)return;Peer peer=peers.get(i.getServiceName());
-                if(peer!=null){peer.present=false;peer.address=null;}
+                if(peer!=null){peer.present=false;peer.address=null;peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;}
             });}
         };
         try{nsd.discoverServices(Protocol.TYPE,NsdManager.PROTOCOL_DNS_SD,discovery);}
@@ -303,7 +311,7 @@ public final class Main extends Activity {
     private void stopDiscovery(){
         epoch++;
         if(discovery!=null){NsdManager.DiscoveryListener old=discovery;discovery=null;try{nsd.stopServiceDiscovery(old);}catch(RuntimeException ignored){}}
-        for(Peer peer:peers.values()){peer.busy=false;peer.present=false;peer.address=null;peer.resolveAfter=0;}
+        for(Peer peer:peers.values()){peer.busy=false;peer.present=false;peer.address=null;peer.resolveAfter=0;peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;}
     }
     private void stopWatch(){watch=false;stopDiscovery();}
     void nextResolve(){
@@ -330,26 +338,63 @@ public final class Main extends Activity {
     }
     private void poll(Peer peer){
         if(!Selection.picked(selection,peer.slot)||peer.address==null||peer.busy||!peer.present)return;
-        int mark=epoch,port=peer.port;
+        int mark=epoch,port=peer.port,command=peer.pendingAwake;
         InetAddress address=peer.address;
-        String token=routes.token(peer.slot);peer.busy=true;
+        String token=routes.token(peer.slot);
+        boolean legacy=peer.legacy;
+        peer.pendingAwake=AwakeProtocol.QUERY;peer.busy=true;
         io.execute(()->{
-            Protocol.Reading r=null;try{r=Protocol.read(address,port,token);}catch(Exception ignored){}
-            final Protocol.Reading result=r;
+            AwakeProtocol.Result packet=null;
+            try {
+                if(!legacy){
+                    try {packet=AwakeProtocol.request(address,port,token,peer.slot,command);}
+                    catch(java.io.EOFException|SocketException oldPeer){
+                        if(command==AwakeProtocol.QUERY)
+                            packet=new AwakeProtocol.Result(Protocol.read(address,port,token),AwakeProtocol.UNSUPPORTED);
+                    }
+                }else if(command==AwakeProtocol.QUERY)
+                    packet=new AwakeProtocol.Result(Protocol.read(address,port,token),AwakeProtocol.UNSUPPORTED);
+            }catch(Exception ignored){}
+            final AwakeProtocol.Result result=packet;
             final long receivedAt=SystemClock.elapsedRealtime();
             ui.post(()->{
                 if(mark!=epoch)return;
                 peer.busy=false;
-                if(!Selection.picked(selection,peer.slot))return;
-                if(result!=null && peer.present && result.slot==peer.slot){
-                    peer.data=result;peer.seen=receivedAt;
-                    String pref=selectionKey(code)+"_label_"+peer.slot;
-                    if(!result.label.equals(p.getString(pref,"")))p.edit().putString(pref,result.label).apply();
+                if(command!=AwakeProtocol.QUERY)peer.awakeSending=false;
+                if(!Selection.picked(selection,peer.slot)){
+                    peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;return;
                 }
-                else {peer.address=null;peer.resolveAfter=SystemClock.elapsedRealtime()+7500;}
-                if(visible&&watch)show();
+                if(result!=null && peer.present && result.reading.slot==peer.slot){
+                    peer.data=result.reading;peer.seen=receivedAt;peer.awakeState=result.state;
+                    peer.legacy=result.state==AwakeProtocol.UNSUPPORTED;
+                    String pref=selectionKey(code)+"_label_"+peer.slot;
+                    if(!peer.data.label.equals(p.getString(pref,"")))p.edit().putString(pref,peer.data.label).apply();
+                    if(command!=AwakeProtocol.QUERY){
+                        if(result.state==AwakeProtocol.SCREEN_OFF)message("Turn on and unlock tablet #"+peer.slot+" before enabling Stay awake.");
+                        else if(result.state==AwakeProtocol.OPT_IN)message("Enable Stay awake on the QR-paired tablet first.");
+                        else if(result.state==AwakeProtocol.UNAVAILABLE)message("Tablet #"+peer.slot+" couldn’t hold its screen awake.");
+                    }
+                }
+                else {
+                    peer.address=null;peer.resolveAfter=SystemClock.elapsedRealtime()+7500;peer.legacy=false;
+                    if(command!=AwakeProtocol.QUERY||peer.pendingAwake!=AwakeProtocol.QUERY)
+                        message("Tablet #"+peer.slot+" didn’t confirm the change. Check its connection.");
+                    peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;
+                }
+                if(visible&&watch){
+                    if(peer.pendingAwake!=AwakeProtocol.QUERY)poll(peer);
+                    show();
+                }
             });
         });
+    }
+    private void requestAwake(Peer peer,int copies,boolean on){
+        if(!watch||copies!=1||peer.address==null||!peer.present||
+            !ReadingAge.fresh(SystemClock.elapsedRealtime(),peer.seen)||peer.awakeSending)return;
+        if(peer.awakeState==AwakeProtocol.OPT_IN){message("Pair by QR and allow Stay awake on the tablet first.");return;}
+        if(peer.awakeState==AwakeProtocol.UNSUPPORTED)return;
+        peer.pendingAwake=on?AwakeProtocol.ENABLE:AwakeProtocol.DISABLE;
+        peer.awakeSending=true;poll(peer);show();
     }
     @Override public void onStart(){
         super.onStart();visible=true;begin();ui.post(pollTick);ui.post(displayTick);
@@ -365,7 +410,7 @@ public final class Main extends Activity {
     }};
     private final Runnable displayTick=new Runnable(){public void run(){
         if(!visible)return;
-        if(tab.isChecked())status.setText(Reporter.status);
+        if(tab.isChecked())status.setText(Reporter.displayStatus());
         else if(watch){
             long now=SystemClock.elapsedRealtime();
             if(now>=nextStaleAt)show();
@@ -525,6 +570,18 @@ public final class Main extends Activity {
             LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setBackgroundColor(Color.WHITE);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);
             rows.addView(card,lp);card.addView(name);card.addView(detail);
+            if(peer!=null&&peer.awakeState!=AwakeProtocol.UNSUPPORTED){
+                Switch awake=new Switch(this);
+                awake.setText(peer.awakeState==AwakeProtocol.OPT_IN?"Stay awake (enable on QR-paired tablet)":
+                    peer.awakeSending?"Stay awake (waiting for tablet)":"Stay awake");
+                awake.setChecked(peer.awakeState==AwakeProtocol.ON);
+                awake.setEnabled(copies[i]==1&&peer.present&&peer.address!=null&&!peer.awakeSending&&peer.awakeState!=AwakeProtocol.OPT_IN);
+                awake.setContentDescription("Tablet "+i+": "+awake.getText());
+                awake.setPadding(dp(12),0,dp(12),0);
+                awake.setMinHeight(dp(48));
+                awake.setOnCheckedChangeListener((v,on)->requestAwake(peer,copies[i],on));
+                card.addView(awake);
+            }
         }
     }
 }

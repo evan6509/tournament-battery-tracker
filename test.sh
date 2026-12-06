@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 qr_jar="$(bash scripts/qr-dependency.sh)"
 mkdir -p test-classes
-javac -cp "$qr_jar" -d test-classes src/com/evan/batterydirect/{Protocol,Selection,ReleaseRules,Pairing,PairQr,ReadingAge}.java \
-    ProtocolTest.java SelectionTest.java ReleaseRulesTest.java PairingTest.java ReadingAgeTest.java
-for test in ProtocolTest SelectionTest ReleaseRulesTest PairingTest ReadingAgeTest; do
+javac -cp "$qr_jar" -d test-classes src/com/evan/batterydirect/{Protocol,Selection,ReleaseRules,Pairing,PairQr,ReadingAge,AwakeProtocol}.java \
+    ProtocolTest.java SelectionTest.java ReleaseRulesTest.java PairingTest.java ReadingAgeTest.java AwakeProtocolTest.java
+for test in ProtocolTest SelectionTest ReleaseRulesTest PairingTest ReadingAgeTest AwakeProtocolTest; do
     java -cp "test-classes:$qr_jar" "com.evan.batterydirect.$test"
 done

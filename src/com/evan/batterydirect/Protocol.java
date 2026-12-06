@@ -9,6 +9,7 @@ import javax.crypto.*;
 import javax.crypto.spec.*;
 
 final class Protocol {
+    static final int READ_MAGIC=0x56424131;
     static final String TYPE="_vexbattery._tcp.";
     static final SecureRandom random=new SecureRandom();
     static String newKey(){byte[] b=new byte[12];random.nextBytes(b);return Base64.getUrlEncoder().withoutPadding().encodeToString(b);}
@@ -32,34 +33,53 @@ final class Protocol {
         final String label;
         Reading(int s,int l,boolean p,String n,int d){slot=s;level=l;plugged=p;label=n;delta=d;}
     }
+    static void writeReading(DataOutputStream body,Reading r) throws IOException{
+        body.writeByte(r.slot);body.writeByte(r.level);body.writeBoolean(r.plugged);body.writeUTF(r.label);body.writeByte(r.delta);
+    }
+    static Reading readReading(DataInputStream body) throws IOException{
+        int slot=body.readUnsignedByte(),level=body.readUnsignedByte();boolean plugged=body.readBoolean();String label=body.readUTF();
+        int delta=body.readByte();
+        if(slot<1||slot>16||level>100||label.length()>48||delta < -100||delta>101)throw new IOException("Invalid battery reading");
+        return new Reading(slot,level,plugged,label,delta);
+    }
+    static void writeFrame(DataOutputStream out,String key,byte[] context,byte[] payload) throws Exception{
+        byte[] iv=nonce(), encrypted=cipher(Cipher.ENCRYPT_MODE,key,iv,context).doFinal(payload);
+        out.write(iv);out.writeShort(encrypted.length);out.write(encrypted);out.flush();
+    }
+    static byte[] readFrame(DataInputStream in,String key,byte[] context) throws Exception{
+        byte[] iv=new byte[12];in.readFully(iv);int n=in.readUnsignedShort();
+        if(n<16||n>512)throw new IOException("Invalid response size");
+        byte[] ct=new byte[n];in.readFully(ct);
+        return cipher(Cipher.DECRYPT_MODE,key,iv,context).doFinal(ct);
+    }
     static void reply(Socket s,String key,Reading r) throws Exception{
         s.setSoTimeout(1200);
-        DataInputStream in=new DataInputStream(s.getInputStream());byte[] challenge=new byte[12];
-        if(in.readInt()!=0x56424131) return;
-        in.readFully(challenge);
-        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-        DataOutputStream body=new DataOutputStream(bytes);
-        body.writeByte(r.slot);body.writeByte(r.level);body.writeBoolean(r.plugged);body.writeUTF(r.label);body.writeByte(r.delta);
-        byte[] iv=nonce(), cipher=cipher(Cipher.ENCRYPT_MODE,key,iv,challenge).doFinal(bytes.toByteArray());
-        DataOutputStream out=new DataOutputStream(s.getOutputStream());
-        out.write(iv);out.writeShort(cipher.length);out.write(cipher);out.flush();
+        DataInputStream in=new DataInputStream(s.getInputStream());
+        if(in.readInt()==READ_MAGIC)replyReading(in,new DataOutputStream(s.getOutputStream()),key,r);
     }
-    static Reading read(InetAddress addr,int port,String key) throws Exception{
+    static void replyReading(DataInputStream in,DataOutputStream out,String key,Reading r) throws Exception{
+        byte[] challenge=new byte[12];in.readFully(challenge);
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        writeReading(new DataOutputStream(bytes),r);
+        writeFrame(out,key,challenge,bytes.toByteArray());
+    }
+    static Socket connect(InetAddress addr,int port) throws IOException{
         if(!(addr.isSiteLocalAddress()||addr.isLinkLocalAddress()||addr.isLoopbackAddress()||
                 (addr instanceof Inet6Address && (addr.getAddress()[0]&0xfe)==0xfc)))throw new IOException("Not a local address");
-        try(Socket s=new Socket()){
-            s.connect(new InetSocketAddress(addr,port),1300);s.setSoTimeout(1500);
+        Socket s=new Socket();
+        try {
+            s.connect(new InetSocketAddress(addr,port),1300);s.setSoTimeout(1500);return s;
+        } catch(IOException | RuntimeException e) {s.close();throw e;}
+    }
+    static Reading read(InetAddress addr,int port,String key) throws Exception{
+        try(Socket s=connect(addr,port)){
             DataOutputStream out=new DataOutputStream(s.getOutputStream());
-            byte[] challenge=nonce();out.writeInt(0x56424131);out.write(challenge);out.flush();
+            byte[] challenge=nonce();out.writeInt(READ_MAGIC);out.write(challenge);out.flush();
             DataInputStream in=new DataInputStream(s.getInputStream());
-            byte[] iv=new byte[12];in.readFully(iv);int n=in.readUnsignedShort();
-            if(n<16||n>512)throw new IOException("Invalid response size");
-            byte[] ct=new byte[n];in.readFully(ct);
-            DataInputStream body=new DataInputStream(new ByteArrayInputStream(cipher(Cipher.DECRYPT_MODE,key,iv,challenge).doFinal(ct)));
-            int slot=body.readUnsignedByte(),level=body.readUnsignedByte();boolean plugged=body.readBoolean();String label=body.readUTF();
-            int delta=body.readByte();
-            if(slot<1||slot>16||level>100||label.length()>48||delta < -100||delta>101||body.available()!=0)throw new IOException("Invalid battery reading");
-            return new Reading(slot,level,plugged,label,delta);
+            DataInputStream body=new DataInputStream(new ByteArrayInputStream(readFrame(in,key,challenge)));
+            Reading r=readReading(body);
+            if(body.available()!=0)throw new IOException("Invalid battery reading");
+            return r;
         }
     }
 }
