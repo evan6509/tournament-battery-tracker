@@ -870,8 +870,7 @@ public final class Main extends Activity {
             header.addView(name,new LinearLayout.LayoutParams(0,-2,1));
             TextView level=text(peer==null?"—":peer.data.level+"%",24);
             level.setTypeface(null,Typeface.BOLD);
-            level.setTextColor(peer!=null&&copies[i]==1&&peer.data.level<=20&&!peer.data.plugged?0xff9b3416:
-                copies[i]==1?ACCENT:SUBTLE);
+            level.setTextColor(peer!=null&&copies[i]==1?BatteryLevelColor.forPercent(peer.data.level):SUBTLE);
             level.setPadding(dp(8),0,0,0);header.addView(level);
             TextView detail=text("Not seen",14);detail.setTextColor(SUBTLE);
             detail.setPadding(dp(14),0,dp(14),dp(8));
