@@ -90,16 +90,31 @@ final class Updates {
     @SuppressWarnings("deprecation")
     static void verify(Context c,File apk,String tag)throws Exception{
         PackageManager pm=c.getPackageManager();
-        int flag=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
-        PackageInfo current=pm.getPackageInfo(c.getPackageName(),flag);
-        PackageInfo next=pm.getPackageArchiveInfo(apk.getAbsolutePath(),flag);
-        if(next==null||!c.getPackageName().equals(next.packageName)||!Arrays.equals(ReleaseRules.version(tag),ReleaseRules.version(next.versionName)))
-            throw new IOException("APK package or version did not match.");
-        long nextCode=Build.VERSION.SDK_INT>=28?next.getLongVersionCode():next.versionCode;
-        long currentCode=Build.VERSION.SDK_INT>=28?current.getLongVersionCode():current.versionCode;
-        Signature[] a=Build.VERSION.SDK_INT>=28?(current.signingInfo==null?null:current.signingInfo.getApkContentsSigners()):current.signatures;
-        Signature[] b=Build.VERSION.SDK_INT>=28?(next.signingInfo==null?null:next.signingInfo.getApkContentsSigners()):next.signatures;
-        if(nextCode<=currentCode||a==null||b==null||a.length==0||!new HashSet<>(Arrays.asList(a)).equals(new HashSet<>(Arrays.asList(b))))
-            throw new IOException("APK version or signing key did not match.");
+        boolean modern=Build.VERSION.SDK_INT>=28;
+        int installedFlags=modern?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
+        // Android 9/10's archive parser collects certificates only when GET_SIGNATURES
+        // is set, even though GET_SIGNING_CERTIFICATES is needed to return SigningInfo.
+        // Use modern current signers when available; never skip signature verification.
+        int archiveFlags=installedFlags|PackageManager.GET_SIGNATURES;
+        PackageInfo current=pm.getPackageInfo(c.getPackageName(),installedFlags);
+        PackageInfo next=pm.getPackageArchiveInfo(apk.getAbsolutePath(),archiveFlags);
+        if(next==null)throw new IOException("Android could not read the downloaded APK.");
+        if(!c.getPackageName().equals(next.packageName)||next.versionName==null||
+            !Arrays.equals(ReleaseRules.version(tag),ReleaseRules.version(next.versionName)))
+            throw new IOException("The APK package or release version did not match.");
+        long nextCode=modern?next.getLongVersionCode():next.versionCode;
+        long currentCode=modern?current.getLongVersionCode():current.versionCode;
+        if(nextCode<=currentCode)
+            throw new IOException("The downloaded APK is not newer than the installed app.");
+        Signature[] a=signers(current,modern),b=signers(next,modern);
+        if(a==null||b==null||a.length==0||b.length==0)
+            throw new IOException("Android could not read the app’s signing certificate.");
+        if(!new HashSet<>(Arrays.asList(a)).equals(new HashSet<>(Arrays.asList(b))))
+            throw new IOException("The APK signing certificate does not match the installed app.");
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Signature[] signers(PackageInfo info,boolean modern){
+        return modern?(info.signingInfo==null?null:info.signingInfo.getApkContentsSigners()):info.signatures;
     }
 }
