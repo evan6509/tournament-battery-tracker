@@ -12,6 +12,11 @@
  <application android:label="Tournament Battery Direct" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
   <activity android:name=".Main" android:exported="true" android:enableOnBackInvokedCallback="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
   <activity android:name=".PairScanner" android:exported="false"/>
+  <receiver android:name=".TabletLockAdmin" android:exported="true" android:permission="android.permission.BIND_DEVICE_ADMIN"
+      android:label="Tournament tablet screen lock">
+    <meta-data android:name="android.app.device_admin" android:resource="@xml/tablet_lock_admin"/>
+    <intent-filter><action android:name="android.app.action.DEVICE_ADMIN_ENABLED"/></intent-filter>
+  </receiver>
   <provider android:name=".UpdateFile" android:authorities="com.evan.batterydirect.update" android:exported="false" android:grantUriPermissions="true"/>
   <service android:name=".Reporter" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started battery check-ins for a local tournament dashboard during an event"/></service>
  </application>
