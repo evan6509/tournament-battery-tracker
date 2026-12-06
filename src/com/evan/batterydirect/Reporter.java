@@ -24,6 +24,9 @@ public final class Reporter extends Service {
     static volatile ScreenHold activeHold;
     static final String AUTO_AWAKE="auto_awake_on_battery";
     static final String ALLOW_AWAKE="allow_remote_awake";
+    static final String ALLOW_EVENT_AWAKE="allow_event_code_remote_awake";
+
+    static String remoteAwakePreference(boolean qr){return qr?ALLOW_AWAKE:ALLOW_EVENT_AWAKE;}
     static String displayStatus(){
         ScreenHold hold=activeHold;
         return status+(hold!=null&&hold.isHeld()?" • Stay awake on":"");
@@ -51,10 +54,11 @@ public final class Reporter extends Service {
         try {
             manager=getSystemService(NsdManager.class);
             final ServerSocket server=new ServerSocket(0,16);listener=server;
-            final ScreenHold hold=new ScreenHold(this,()->p.getBoolean(AUTO_AWAKE,true),()->qr&&p.getBoolean(ALLOW_AWAKE,false));
+            final String remoteAwake=remoteAwakePreference(qr);
+            final ScreenHold hold=new ScreenHold(this,()->p.getBoolean(AUTO_AWAKE,true),()->p.getBoolean(remoteAwake,false));
             screenHold=hold;activeHold=hold;settings=p;
             awakePreferenceChange=(prefs,changed)->{
-                if(ALLOW_AWAKE.equals(changed)||AUTO_AWAKE.equals(changed))hold.preferencesChanged();
+                if(remoteAwake.equals(changed)||AUTO_AWAKE.equals(changed))hold.preferencesChanged();
             };
             settings.registerOnSharedPreferenceChangeListener(awakePreferenceChange);
             BroadcastReceiver batteryReceiver=new BroadcastReceiver(){
