@@ -3,54 +3,70 @@ package com.evan.batterydirect;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.os.PowerManager;
-import android.os.SystemClock;
 import java.util.function.BooleanSupplier;
 
 /** Lives only for a single foreground tablet reporting session. */
 @SuppressWarnings("deprecation")
 final class ScreenHold {
-    private static final long MAX_HOLD_MS=4*60*60*1000L;
     private final PowerManager power;
     private final KeyguardManager keyguard;
-    private final BooleanSupplier allowed;
+    private final BooleanSupplier enabled,remoteAllowed;
+    private final ScreenHoldPolicy policy=new ScreenHoldPolicy();
     private PowerManager.WakeLock lock;
-    private long expiresAt;
     private boolean closed;
 
-    ScreenHold(Context context,BooleanSupplier allowed){
+    ScreenHold(Context context,BooleanSupplier enabled,BooleanSupplier remoteAllowed){
         power=context.getSystemService(PowerManager.class);
         keyguard=context.getSystemService(KeyguardManager.class);
-        this.allowed=allowed;
+        this.enabled=enabled;
+        this.remoteAllowed=remoteAllowed;
+    }
+
+    synchronized void updatePower(Boolean plugged){policy.setPower(plugged);reconcile();}
+    synchronized void screenOff(){policy.screenOff();release();}
+    synchronized void screenOn(){policy.screenOn();reconcile();}
+    synchronized void preferencesChanged(){
+        if(!remoteAllowed.getAsBoolean())policy.pause(false);
+        reconcile();
+    }
+    synchronized boolean isHeld(){return lock!=null&&lock.isHeld();}
+
+    private boolean interactive(){
+        return power.isInteractive()&&(keyguard==null||!keyguard.isKeyguardLocked());
     }
 
     synchronized int apply(int command){
         if(closed)return AwakeProtocol.UNAVAILABLE;
-        if(!allowed.getAsBoolean()){release();return AwakeProtocol.OPT_IN;}
-        if(command==AwakeProtocol.DISABLE){release();return AwakeProtocol.OFF;}
-        boolean interactive=power.isInteractive()&&(keyguard==null||!keyguard.isKeyguardLocked());
-        if(!interactive || SystemClock.elapsedRealtime()>=expiresAt)release();
+        if(!remoteAllowed.getAsBoolean()||!enabled.getAsBoolean())return AwakeProtocol.OPT_IN;
+        if(command==AwakeProtocol.DISABLE){policy.pause(true);release();return AwakeProtocol.OFF;}
         if(command==AwakeProtocol.ENABLE){
-            if(!interactive)return AwakeProtocol.SCREEN_OFF;
-            if(lock==null){
-                try{
-                    if(!power.isWakeLockLevelSupported(PowerManager.SCREEN_DIM_WAKE_LOCK))
-                        return AwakeProtocol.UNAVAILABLE;
-                    // Keep an already-interactive display on while another app has focus.
-                    // Deliberately omit ACQUIRE_CAUSES_WAKEUP and ON_AFTER_RELEASE.
-                    lock=power.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK,"TournamentBattery:StayAwake");
-                    lock.setReferenceCounted(false);
-                    lock.acquire(MAX_HOLD_MS);
-                    expiresAt=SystemClock.elapsedRealtime()+MAX_HOLD_MS;
-                }catch(RuntimeException e){release();return AwakeProtocol.UNAVAILABLE;}
-            }
+            if(!interactive())return AwakeProtocol.SCREEN_OFF;
+            policy.pause(false);
         }
-        return lock!=null&&lock.isHeld()?AwakeProtocol.ON:AwakeProtocol.OFF;
+        return reconcile();
     }
 
-    synchronized void release(){
+    private int reconcile(){
+        if(closed)return AwakeProtocol.UNAVAILABLE;
+        if(!policy.shouldHold(enabled.getAsBoolean(),interactive())){release();return AwakeProtocol.OFF;}
+        if(!isHeld()){
+            try{
+                if(!power.isWakeLockLevelSupported(PowerManager.SCREEN_DIM_WAKE_LOCK))
+                    return AwakeProtocol.UNAVAILABLE;
+                // No wake-up flag: never turn on a sleeping screen. Charging releases
+                // this lock so Android's plugged-in screen policy remains in charge.
+                lock=power.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK,"TournamentBattery:StayAwake");
+                lock.setReferenceCounted(false);
+                lock.acquire();
+            }catch(RuntimeException e){release();return AwakeProtocol.UNAVAILABLE;}
+        }
+        return AwakeProtocol.ON;
+    }
+
+    private void release(){
         if(lock!=null){
             try {if(lock.isHeld())lock.release();} catch(RuntimeException ignored){}
-            finally{lock=null;expiresAt=0;}
+            finally{lock=null;}
         }
     }
 

@@ -17,9 +17,9 @@ QR codes contain a private, random key for that tablet, not a URL, Wi-Fi passwor
 
 ### Keep a scoring tablet’s screen awake
 
-On an updated tablet, pair by QR and check **Allow Stay awake from the paired phone**. In the dashboard, toggle **Stay awake** on that tablet’s row. The switch reflects the tablet’s reply; if it is offline you cannot change it until it reconnects. Older tablets still report their battery but don’t have this switch.
+While tablet reporting runs, the app keeps an already awake, unlocked screen on (possibly dimmed) by default **only on battery**. Plugging in USB or another power source releases the app’s hold, even at 100% or if charging is paused. Enable Android’s Developer options → **Stay awake** for plugged-in operation. The app does not change that system setting. Unplugging resumes the hold if the tablet is awake and unlocked, including while VEX TM Mobile is in front.
 
-The tablet’s reporting service can hold the display on, possibly dimmed, while VEX TM Mobile or another app is in front. The dashboard phone may close after the tablet confirms. This does not wake a sleeping tablet, unlock it, or change system settings. Pressing the tablet’s power button, turning the switch off, unchecking the local permission, stopping tablet reporting, or reaching the four-hour safety limit releases the hold. The hold is not restored on restart. Test with the scoring app and original screen timeout before relying on it across the fleet; leaving displays on drains batteries faster.
+To pause it locally, uncheck **Keep screen awake on battery while reporting**. To allow dashboard overrides, pair by QR and also check **Allow Stay awake from the paired phone**. The dashboard switch is unavailable while plugged in. A remote pause lasts for the current reporting session until resumed, or until phone control is revoked. Pressing the power button can still turn the screen off; the app never wakes or unlocks it. Stopping tablet reporting releases the hold. Test on the real tablet before relying on it across the fleet, since leaving displays on drains batteries faster.
 
 ### Hide the tablet monitoring notification
 
