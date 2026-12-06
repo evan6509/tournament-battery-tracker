@@ -4,7 +4,6 @@ import android.app.*;
 import android.content.*;
 import android.net.nsd.*;
 import android.os.*;
-import java.io.*;
 import java.net.*;
 import java.util.ArrayDeque;
 import java.util.concurrent.*;
@@ -87,25 +86,12 @@ public final class Reporter extends Service {
             receiver=batteryReceiver;
             worker=Executors.newSingleThreadExecutor();
             worker.execute(()->{while(!server.isClosed()){
-                try(Socket client=server.accept()){
-                    Protocol.Reading r=reading;
-                    if(r==null||r.slot!=slot||server.isClosed())continue;
-                    client.setSoTimeout(1200);
-                    DataInputStream in=new DataInputStream(client.getInputStream());
-                    DataOutputStream out=new DataOutputStream(client.getOutputStream());
-                    int magic=in.readInt();
-                    // Never accept a lock command authenticated with a shared event code.
-                    if(magic==LockProtocol.MAGIC){
-                        if(qr)LockProtocol.reply(in,out,key,slot,()->server.isClosed()?LockProtocol.UNAVAILABLE:
-                            TabletLockAdmin.lock(this,p,slot,key));
-                    }else AwakeProtocol.reply(magic,in,out,key,r,hold::apply);
-                }
+                try(Socket client=server.accept()){Protocol.Reading r=reading;if(r!=null)AwakeProtocol.serve(client,key,r,hold::apply);}
                 catch(Exception e){if(server.isClosed())break;}
             }});
             NsdServiceInfo info=new NsdServiceInfo();
             info.setServiceName(Protocol.group(key)+slot+"-"+p.getString("id","000000"));
             info.setServiceType(Protocol.TYPE);info.setPort(server.getLocalPort());
-            if(qr)info.setAttribute(LockProtocol.TXT,"1");
             registration=new NsdManager.RegistrationListener(){
                 @Override public void onServiceRegistered(NsdServiceInfo x){if(registration!=this)return;status="Tablet "+slot+" is visible on the LAN";getSystemService(NotificationManager.class).notify(42,note());}
                 @Override public void onRegistrationFailed(NsdServiceInfo x,int code){if(registration!=this)return;status="Discovery failed ("+code+"). Check Wi-Fi and restart monitoring.";getSystemService(NotificationManager.class).notify(42,note());}
