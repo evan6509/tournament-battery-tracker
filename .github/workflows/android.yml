@@ -26,7 +26,7 @@ jobs:
       - run: ./scripts/android-sdk.sh
       - run: |
           mkdir -p check-classes
-          javac --release 8 -classpath "$ANDROID_JAR" -d check-classes $(find src -name '*.java' | sort)
+          javac --release 8 -classpath "$ANDROID_JAR:$(bash scripts/qr-dependency.sh)" -d check-classes $(find src -name '*.java' | sort)
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: test
