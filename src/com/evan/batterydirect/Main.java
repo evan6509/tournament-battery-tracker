@@ -4,10 +4,12 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.content.*;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.graphics.Typeface;
 import android.view.inputmethod.InputMethodManager;
 import com.google.zxing.common.BitMatrix;
@@ -34,19 +36,21 @@ public final class Main extends Activity {
     private NsdManager.ResolveListener resolve;
     private final TreeMap<String,Peer> peers=new TreeMap<>();
     private RadioButton dash,tab;
-    private EditText key,slot,label;
+    private EditText slot,label;
     private CheckBox autoAwake,allowAwake,allowEventAwake;
     private TextView status;
     private static final int SURFACE=0xfff3f6fb, INK=0xff14243a, SUBTLE=0xff40556a, ACCENT=0xff126a73;
     private static final long[] RANGES={60*BatteryHistory.MINUTE,360*BatteryHistory.MINUTE,BatteryHistory.DAY};
     private LinearLayout root,rows,historyRows;
     private ScrollView dashboardScroll,historyScroll;
-    private View historyBar;
+    private View historyBar,tabletControls;
+    private ImageButton qrShortcut;
     private boolean showingHistory,historyDirty,historyScheduled;
     private int historyRange=1;
     private long nextHistoryRefreshAt;
     private android.window.OnBackInvokedCallback historyBack;
-    private Button generate,picker,updateButton,scan,pairings,showQr,notificationSettings;
+    private Button reportButton;
+    private boolean updateBusy;
     private static final int SCAN = 20;
     private Pairing.Routes routes = new Pairing.Routes("", new String[17]);
     private boolean watch,visible;
@@ -134,14 +138,22 @@ public final class Main extends Activity {
         frame.addView(dashboardScroll,new FrameLayout.LayoutParams(-1,-1));
         frame.addView(historyScroll,new FrameLayout.LayoutParams(-1,-1));
         setContentView(frame);configureBars(frame);
-        TextView eyebrow=text("TOURNAMENT TOOLS",12);eyebrow.setTextColor(ACCENT);
-        eyebrow.setTypeface(null,Typeface.BOLD);eyebrow.setLetterSpacing(.12f);root.addView(eyebrow);
-        root.addView(heading("Tournament Battery Direct",25));
+        LinearLayout toolbar=new LinearLayout(this);toolbar.setGravity(Gravity.CENTER_VERTICAL);root.addView(toolbar);
+        ImageButton menu=toolbarIcon(false,"Open menu");
+        toolbar.addView(menu,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        menu.setOnClickListener(v->showMenu(menu));
+        TextView title=heading("Tournament Battery Direct",20);
+        title.setPadding(dp(8),0,dp(8),0);
+        toolbar.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        qrShortcut=toolbarIcon(true,"Scan tablet QR");
+        toolbar.addView(qrShortcut,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        qrShortcut.setOnClickListener(v->{
+            if(tab.isChecked())showPairing();
+            else startActivityForResult(new Intent(this,PairScanner.class),SCAN);
+        });
         RadioGroup role=new RadioGroup(this);role.setOrientation(RadioGroup.HORIZONTAL);root.addView(role);
         dash=new RadioButton(this);dash.setId(View.generateViewId());dash.setText("Dashboard");role.addView(dash);
         tab=new RadioButton(this);tab.setId(View.generateViewId());tab.setText("Tablet");role.addView(tab);
-        key=field("Manual event code (optional for QR)",p.getString("key",""),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS,16);
-        if(p.getBoolean("tablet",false)&&p.getBoolean("qr_reporter",false))key.setText("");
         slot=field("Tablet number (1–16)",String.valueOf(p.getInt("slot",1)),InputType.TYPE_CLASS_NUMBER,2);
         label=field("Optional label (e.g. Skills 2)",p.getString("label",""),InputType.TYPE_CLASS_TEXT,48);
         autoAwake=new CheckBox(this);
@@ -159,18 +171,8 @@ public final class Main extends Activity {
         allowEventAwake.setChecked(p.getBoolean(Reporter.ALLOW_EVENT_AWAKE,false));
         allowEventAwake.setOnCheckedChangeListener((v,on)->p.edit().putBoolean(Reporter.ALLOW_EVENT_AWAKE,on).apply());
         root.addView(allowEventAwake);
-        LinearLayout bar=new LinearLayout(this);root.addView(bar);
-        button(bar,"Start",this::start);
-        generate=button(bar,"New code",()->{if(watch)stopWatch();key.setText(Protocol.newKey());status.setText("Enter this same code on all tablets, then tap Start.");});
-        button(bar,"Stop",()->{stopWatch();stopService(new Intent(this,Reporter.class));status.setText("Stopped");});
-        LinearLayout selectBar=new LinearLayout(this);root.addView(selectBar);
-        picker=button(selectBar,"Choose tablets",this::chooseTablets);
-        notificationSettings=button(selectBar,"Notification settings",this::openNotificationSettings);
-        updateButton=button(selectBar,"Check for updates",this::checkUpdates);
-        LinearLayout qrBar=new LinearLayout(this);root.addView(qrBar);
-        scan=button(qrBar,"Scan tablet QR",()->startActivityForResult(new Intent(this,PairScanner.class),SCAN));
-        pairings=button(qrBar,"Manage pairings",this::managePairings);
-        showQr=button(qrBar,"Show pairing QR",this::showPairing);
+        LinearLayout reportingBar=new LinearLayout(this);tabletControls=reportingBar;root.addView(reportingBar);
+        reportButton=button(reportingBar,"Start reporting",this::startTabletFromSettings);
         LinearLayout toolsBar=new LinearLayout(this);historyBar=toolsBar;root.addView(toolsBar);
         Button historyButton=button(toolsBar,"Battery history",this::openHistory);
         historyButton.setTextColor(ACCENT);historyButton.setTypeface(null,Typeface.BOLD);
@@ -179,33 +181,107 @@ public final class Main extends Activity {
         LinearLayout.LayoutParams statusParams=new LinearLayout.LayoutParams(-1,-2);
         statusParams.setMargins(0,dp(8),0,dp(10));root.addView(status,statusParams);
         rows=new LinearLayout(this);rows.setOrientation(1);root.addView(rows);
-        role.setOnCheckedChangeListener((g,id)->{boolean t=id==tab.getId();if(t)stopWatch();slot.setVisibility(t?0:8);label.setVisibility(t?0:8);autoAwake.setVisibility(t?0:8);allowAwake.setVisibility(t?0:8);allowEventAwake.setVisibility(t?0:8);generate.setVisibility(t?8:0);picker.setVisibility(t?8:0);notificationSettings.setVisibility(t?0:8);scan.setVisibility(t?8:0);pairings.setVisibility(t?8:0);showQr.setVisibility(t?0:8);rows.setVisibility(t?8:0);historyBar.setVisibility(t?8:0);status.setText(t?Reporter.displayStatus():"Scan a tablet QR, or use an event code.");});
+        role.setOnCheckedChangeListener((g,id)->applyRole(id==tab.getId()));
         role.check(p.getBoolean("tablet",false)?tab.getId():dash.getId());
-        if(state!=null&&dash.isChecked()){
-            if(state.getBoolean("watchDashboard"))startDashboard(p.getString("key",""));
-            if(state.getBoolean("showingHistory"))openHistory();
-        }
+        if(state!=null&&dash.isChecked()&&state.getBoolean("showingHistory"))openHistory();
     }
     @Override protected void onSaveInstanceState(Bundle state){
         super.onSaveInstanceState(state);
-        state.putBoolean("watchDashboard",watch);
         state.putBoolean("showingHistory",showingHistory);
         state.putInt("historyRange",historyRange);
     }
-    void start(){
-        String k=key.getText().toString().trim();
+
+    private ImageButton toolbarIcon(boolean qr,String description){
+        ImageButton icon=new ImageButton(this);
+        icon.setPadding(dp(12),dp(12),dp(12),dp(12));
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setImageDrawable(new ToolbarIcon(qr,qr?ACCENT:INK));
+        icon.setContentDescription(description);
+        icon.setTooltipText(description);
+        icon.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22126a73),
+            surface(qr?0xffe2eff3:Color.TRANSPARENT,0,24),surface(Color.WHITE,0,24)));
+        return icon;
+    }
+
+    private void applyRole(boolean tablet){
+        p.edit().putBoolean("tablet",tablet).apply();
+        for(View view:new View[]{slot,label,autoAwake,allowAwake,allowEventAwake,tabletControls})
+            view.setVisibility(tablet?View.VISIBLE:View.GONE);
+        for(View view:new View[]{rows,historyBar})view.setVisibility(tablet?View.GONE:View.VISIBLE);
+        String qrLabel=tablet?"Show pairing QR":"Scan tablet QR";
+        qrShortcut.setContentDescription(qrLabel);qrShortcut.setTooltipText(qrLabel);
+        if(tablet){stopWatch();showReporterStatus();}
+        else startDashboard(dashboardCode());
+    }
+
+    private void showReporterStatus(){
+        status.setText(Reporter.displayStatus());
+        String action=Reporter.status.contains("is visible on the LAN")?"Apply tablet settings":"Start reporting";
+        if(!action.contentEquals(reportButton.getText()))reportButton.setText(action);
+    }
+
+    private void showMenu(View anchor){
+        PopupMenu menu=new PopupMenu(this,anchor,Gravity.START);
         if(tab.isChecked()){
-            if(!Protocol.valid(k)){
-                // Restart a QR-paired tablet after force-stop or reboot without an event code.
-                if(k.isEmpty() && p.getBoolean("qr_reporter",false) && Protocol.valid(p.getString("tablet_qr_token",""))) {
-                    int i=tabletSlot();
-                    if(i!=0) startTablet(i,true,k);
-                } else message("For QR pairing, tap Show pairing QR. For manual pairing, enter the event code.");
-                return;
+            menu.getMenu().add("Enter event code").setOnMenuItemClickListener(i->{editEventCode(true);return true;});
+            menu.getMenu().add("Notification settings").setOnMenuItemClickListener(i->{openNotificationSettings();return true;});
+        }else{
+            menu.getMenu().add("Choose tablets").setOnMenuItemClickListener(i->{chooseTablets();return true;});
+            menu.getMenu().add("Manage pairings").setOnMenuItemClickListener(i->{managePairings();return true;});
+            menu.getMenu().add("Event code").setOnMenuItemClickListener(i->{editEventCode(false);return true;});
+        }
+        menu.getMenu().add(updateBusy?"Checking or downloading…":"Check for updates").setEnabled(!updateBusy)
+            .setOnMenuItemClickListener(i->{checkUpdates();return true;});
+        menu.show();
+    }
+
+    private String dashboardCode(){
+        String saved=p.getString("dashboard_key",p.getString("key",""));
+        return Protocol.valid(saved)?saved:"";
+    }
+
+    private void startTabletFromSettings(){
+        int i=tabletSlot();if(i==0)return;
+        if(p.getBoolean("qr_reporter",false)&&Protocol.valid(p.getString("tablet_qr_token",""))){
+            startTablet(i,true,"");return;
+        }
+        String current=p.getString("key","");
+        if(Protocol.valid(current))startTablet(i,false,current);
+        else editEventCode(true);
+    }
+
+    private void editEventCode(boolean tablet){
+        LinearLayout content=new LinearLayout(this);content.setOrientation(1);
+        content.setPadding(dp(24),dp(8),dp(24),0);
+        content.addView(text(tablet?"Enter the same 16-character code as the dashboard phone.":
+            "Share this code only with your tablets. Leave blank to use QR pairing only.",15));
+        EditText input=new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(16)});
+        input.setHint("16-character event code");
+        input.setText(tablet?p.getString("key",""):dashboardCode());
+        content.addView(input,new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle("Event code").setView(content)
+            .setNegativeButton("Cancel",null).setPositiveButton(tablet?"Start reporting":"Save",null);
+        if(!tablet)builder.setNeutralButton("New code",null);
+        AlertDialog dialog=builder.create();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String entered=input.getText().toString().trim();
+            if(!Protocol.valid(entered)&&(tablet||!entered.isEmpty())){
+                input.setError("Enter a 16-character event code.");return;
             }
-            int i=tabletSlot();
-            if(i!=0) startTablet(i,false,k);
-        }else startDashboard(k);
+            if(tablet){
+                int i=tabletSlot();if(i==0){dialog.dismiss();return;}
+                startTablet(i,false,entered);
+            }else startDashboard(entered);
+            dialog.dismiss();
+        });
+        if(!tablet)dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+            input.setText(Protocol.newKey());input.setSelection(input.length());
+        });
     }
     private void message(String value){Toast.makeText(this,value,Toast.LENGTH_LONG).show();}
     private int tabletSlot(){
@@ -267,7 +343,6 @@ public final class Main extends Activity {
             Reporter.status.startsWith("Could not start");
         String l=label.getText().toString().trim();
         if(!p.getString("label","").equals(l.isEmpty()?"Tablet "+i:l))restart=true;
-        key.setText("");
         if(restart)startTablet(i,true,"");
         LinearLayout content=new LinearLayout(this);
         content.setOrientation(1);
@@ -297,16 +372,16 @@ public final class Main extends Activity {
     private String selectionKey(String key){return Protocol.valid(key)?Selection.storageKey(key):"qr_selection";}
     private void startDashboard(String k){
         String[] tokens=savedPairings();
-        boolean paired=false;
-        for(String token:tokens)if(token!=null)paired=true;
-        if(!Protocol.valid(k)&&!paired){message("Scan a tablet QR or enter an event code first.");return;}
-        if(!k.isEmpty()&&!Protocol.valid(k)){message("The event code must be 16 characters, or leave it blank for QR pairing.");return;}
         stopService(new Intent(this,Reporter.class));
-        stopWatch();peers.clear();code=k;watch=true;routes=new Pairing.Routes(k,tokens);
+        stopWatch();peers.clear();code=k;routes=new Pairing.Routes(k,tokens);
+        p.edit().putBoolean("tablet",false).putString("dashboard_key",k).apply();
         int eligible=Protocol.valid(k)?Selection.ALL:pairingMask(tokens);
         selection=p.getInt(selectionKey(k),eligible)&eligible;
-        p.edit().putBoolean("tablet",false).putString("key",k).apply();
-        begin();show();
+        if(eligible==0){
+            rows.removeAllViews();status.setText("Scan a tablet QR, or enter an event code from the menu.");
+            return;
+        }
+        watch=true;begin();show();
     }
     private int pairingMask(String[] tokens){
         int mask=0;
@@ -340,9 +415,7 @@ public final class Main extends Activity {
     }
     private void savePairing(Pairing pair){
         // Keep the running dashboard's manual event, or the last valid saved one.
-        String candidate=key.getText().toString().trim();
-        String k=watch?code:Protocol.valid(candidate)?candidate:p.getString("key","");
-        if(!Protocol.valid(k))k="";
+        String k=watch?code:dashboardCode();
         final String scope=selectionKey(k);
         String[] old=savedPairings();
         int mask=p.getInt(scope,Protocol.valid(k)?Selection.ALL:pairingMask(old));
@@ -353,33 +426,47 @@ public final class Main extends Activity {
         }
         if(!pair.token.equals(old[pair.slot]))edit.remove(scope+"_label_"+pair.slot);
         edit.putString("qr_slot_"+pair.slot,pair.token).putInt(scope,mask|Selection.bit(pair.slot)).apply();
-        key.setText(k);
         startDashboard(k);
         message("Tablet #"+pair.slot+" paired. Waiting for its battery reading.");
     }
     private void managePairings(){
         String[] tokens=savedPairings();
-        ArrayList<Integer> ids=new ArrayList<>();
-        ArrayList<String> names=new ArrayList<>();
-        String scope=selectionKey(watch?code:p.getString("key",""));
-        for(int i=1;i<=16;i++)if(tokens[i]!=null){
-            ids.add(i);names.add("#"+i+"  "+p.getString(scope+"_label_"+i,"Tablet "+i));
+        String current=watch?code:dashboardCode();
+        String scope=selectionKey(current);
+        if(pairingMask(tokens)==0){
+            new AlertDialog.Builder(this).setTitle("Manage pairings")
+                .setMessage("No QR tablets paired yet. Use the QR icon to scan a tablet.")
+                .setPositiveButton("Done",null).show();return;
         }
-        if(ids.isEmpty()){message("No QR tablets paired yet.");return;}
-        new AlertDialog.Builder(this).setTitle("Manage QR pairings")
-            .setItems(names.toArray(new String[0]),(dialog,which)->{
-                int i=ids.get(which);
-                new AlertDialog.Builder(this).setTitle("Forget tablet #"+i+"?")
-                    .setNegativeButton("Cancel",null).setPositiveButton("Forget",(d,w)->{
-                        SharedPreferences.Editor edit=p.edit().remove("qr_slot_"+i).remove(scope+"_label_"+i);
-                        edit.putInt("qr_selection",p.getInt("qr_selection",pairingMask(tokens))&~Selection.bit(i)).apply();
-                        if(watch){
-                            if(!Protocol.valid(code)&&pairingMask(savedPairings())==0){
-                                stopWatch();peers.clear();rows.removeAllViews();status.setText("No QR tablets paired.");
-                            }else startDashboard(code);
-                        }
-                    }).show();
-            }).setNegativeButton("Done",null).show();
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout list=new LinearLayout(this);list.setOrientation(1);
+        list.setPadding(dp(24),dp(4),dp(16),0);scroll.addView(list);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Manage pairings")
+            .setView(scroll).setPositiveButton("Done",null).create();
+        for(int i=1;i<=16;i++)if(tokens[i]!=null){
+            final int tablet=i;
+            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(56));list.addView(row);
+            String name=p.getString(scope+"_label_"+tablet,"Tablet "+tablet);
+            TextView nameView=text("#"+tablet+"  "+name,16);
+            row.addView(nameView,new LinearLayout.LayoutParams(0,-2,1));
+            Button forget=new Button(this);
+            forget.setText("Forget");forget.setAllCaps(false);
+            forget.setContentDescription("Forget tablet "+tablet+": "+name);
+            row.addView(forget,new LinearLayout.LayoutParams(-2,-2));
+            forget.setOnClickListener(v->new AlertDialog.Builder(this)
+                .setTitle("Forget tablet #"+tablet+"?")
+                .setMessage("Scan its QR code again to restore this pairing.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Forget",(d,w)->{
+                    int qrMask=p.getInt("qr_selection",pairingMask(tokens));
+                    p.edit().remove("qr_slot_"+tablet).remove(scope+"_label_"+tablet)
+                        .putInt("qr_selection",qrMask&~Selection.bit(tablet)).apply();
+                    startDashboard(current);
+                    dialog.dismiss();
+                    if(pairingMask(savedPairings())!=0)managePairings();
+                }).show());
+        }
+        dialog.show();
     }
     private void begin(){
         if(!watch||!visible||discovery!=null)return;
@@ -584,7 +671,7 @@ public final class Main extends Activity {
     private void renderHistory(){
         nextHistoryRefreshAt=SystemClock.elapsedRealtime()+30_000;
         long end=System.currentTimeMillis(),start=end-RANGES[historyRange];
-        String historyCode=watch?code:p.getString("key","");
+        String historyCode=watch?code:dashboardCode();
         String scope=selectionKey(historyCode);
         int eligible=Protocol.valid(historyCode)?Selection.ALL:pairingMask(savedPairings());
         int mask=watch?selection:p.getInt(scope,eligible)&eligible;
@@ -625,7 +712,7 @@ public final class Main extends Activity {
     }};
     private final Runnable displayTick=new Runnable(){public void run(){
         if(!visible)return;
-        if(tab.isChecked())status.setText(Reporter.displayStatus());
+        if(tab.isChecked())showReporterStatus();
         else if(showingHistory){
             // Advance the time window even in an outage, without waiting for a reading.
             if(SystemClock.elapsedRealtime()>=nextHistoryRefreshAt)renderHistory();
@@ -637,6 +724,7 @@ public final class Main extends Activity {
         ui.postDelayed(this,1000);
     }};
     private void checkUpdates(){
+        if(updateBusy)return;
         String pending=p.getString("pending_update","");
         if(!pending.isEmpty()&&Updates.staged(this).isFile()){
             new AlertDialog.Builder(this).setTitle("Downloaded update "+pending)
@@ -646,11 +734,11 @@ public final class Main extends Activity {
         }else lookupUpdate();
     }
     private void lookupUpdate(){
-        updateButton.setEnabled(false);
+        updateBusy=true;
         updates.execute(()->{try{
             Updates.Release latest=Updates.latest();String installed=Updates.installed(this);
             ui.post(()->{
-                if(isDestroyed())return;updateButton.setEnabled(true);
+                if(isDestroyed())return;updateBusy=false;
                 if(!ReleaseRules.newer(latest.tag,installed)){
                     new AlertDialog.Builder(this).setMessage("You're up to date ("+installed+").").setPositiveButton("OK",null).show();
                     return;
@@ -662,13 +750,13 @@ public final class Main extends Activity {
         }catch(Exception e){updateError(e);}});
     }
     private void downloadUpdate(Updates.Release r){
-        updateButton.setEnabled(false);updateButton.setText("Downloading…");
+        updateBusy=true;message("Downloading update…");
         updates.execute(()->{try{
             Updates.download(this,r);
             p.edit().putString("pending_update",r.tag).apply();
             ui.post(()->{
                 if(isDestroyed())return;
-                updateButton.setEnabled(true);updateButton.setText("Check for updates");
+                updateBusy=false;
                 new AlertDialog.Builder(this).setTitle("Update verified")
                     .setMessage("Install "+r.tag+" now? Android will ask you to confirm.")
                     .setPositiveButton("Install",(d,w)->installUpdate(r.tag)).setNegativeButton("Later",null).show();
@@ -677,30 +765,33 @@ public final class Main extends Activity {
     }
     private void updateError(Exception e){
         ui.post(()->{
-            if(isDestroyed())return;updateButton.setEnabled(true);updateButton.setText("Check for updates");
+            if(isDestroyed())return;updateBusy=false;
             String detail=e instanceof java.net.UnknownHostException||e instanceof java.net.SocketTimeoutException?"Couldn't reach GitHub. You can still monitor tablets offline.":e.getMessage();
             new AlertDialog.Builder(this).setTitle("Update unavailable").setMessage(detail==null?"Try again when online.":detail).setPositiveButton("OK",null).show();
         });
     }
     private void installUpdate(String tag){
+        if(updateBusy)return;
         if(!getPackageManager().canRequestPackageInstalls()){
             new AlertDialog.Builder(this).setTitle("Allow app updates")
-                .setMessage("In Android settings, allow Tournament Battery Direct to install unknown apps. Then return here and tap Check for updates → Install.")
+                .setMessage("In Android settings, allow Tournament Battery Direct to install unknown apps. Then return here and open Menu → Check for updates → Install.")
                 .setPositiveButton("Open settings",(d,w)->{
                     try{startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}
                     catch(RuntimeException e){updateError(e);}
                 }).setNegativeButton("Later",null).show();
             return;
         }
+        updateBusy=true;
         updates.execute(()->{try{
             String installed=Updates.installed(this);
             if(!ReleaseRules.newer(tag,installed)){
                 p.edit().remove("pending_update").apply();Updates.staged(this).delete();
-                ui.post(()->{if(!isDestroyed())lookupUpdate();});return;
+                ui.post(()->{if(!isDestroyed()){updateBusy=false;lookupUpdate();}});return;
             }
             Updates.verify(this,Updates.staged(this),tag);
             ui.post(()->{
                 if(isDestroyed())return;
+                updateBusy=false;
                 Uri apk=Uri.parse("content://"+getPackageName()+".update/"+Updates.FILE);
                 Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(apk,"application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -709,8 +800,7 @@ public final class Main extends Activity {
         }catch(Exception e){updateError(e);}});
     }
     private void chooseTablets(){
-        String k=key.getText().toString().trim();
-        if(watch)k=code;
+        String k=watch?code:dashboardCode();
         final String active=k;
         int eligible=Protocol.valid(k)?Selection.ALL:pairingMask(savedPairings());
         if(eligible==0){message("Scan a tablet QR or enter an event code first.");return;}
@@ -742,7 +832,7 @@ public final class Main extends Activity {
                         peer.data=null;peer.seen=0;peer.resolveAfter=0;
                     }
                     nextResolve();for(Peer peer:peers.values())poll(peer);show();
-                }else status.setText("Picks saved. Tap Start to open the dashboard.");
+                }else startDashboard(active);
             }).create();
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
             boolean clear=draft[0]!=0;draft[0]=clear?0:eligible;
