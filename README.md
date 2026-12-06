@@ -23,7 +23,7 @@ To pause it locally, uncheck **Keep screen awake on battery while reporting**. F
 
 ### View battery history
 
-On the dashboard, tap **Battery history** and select 1, 6, or 24 hours. Each selected tablet has its own battery percentage chart. The phone samples about once a minute while the dashboard or history page is open and monitoring; the phone keeps and displays its latest 24 hours of history. Gaps show missing readings. History begins after updating and is not reconstructed from earlier readings. Open the dashboard again to resume recording after leaving the app.
+On the dashboard, tap **Battery history** and select 1, 6, or 24 hours. Each selected tablet has its own battery percentage chart. The phone samples about once a minute while the dashboard or history page is open and monitoring; the phone keeps and displays its latest 24 hours of history. Solid lines link nearby readings; dashed lines mark longer gaps with no recorded readings. History begins after updating and is not reconstructed from earlier readings. Open the dashboard again to resume recording after leaving the app.
 
 ### Updating older tablets
 

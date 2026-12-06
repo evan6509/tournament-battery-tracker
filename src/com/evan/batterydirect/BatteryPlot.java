@@ -9,7 +9,7 @@ import android.view.View;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Draw an honest 0–100% timeline; never interpolate across missing reports. */
+/** Draw a 0–100% timeline, using dashed lines where readings are missing. */
 final class BatteryPlot extends View {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final List<BatteryHistory.Point> points;
@@ -61,11 +61,39 @@ final class BatteryPlot extends View {
         for(BatteryHistory.Point p:points){
             float x=left+span*(p.time-start)/(end-start);
             float y=bottom-height*p.percent/100f;
-            if(previous!=null&&BatteryHistory.joins(previous,p))
-                canvas.drawLine(lastX,lastY,x,y,paint);
-            else canvas.drawCircle(x,y,2.7f*density,paint);
+            if(previous==null){
+                canvas.drawCircle(x,y,2.7f*density,paint);
+            }else{
+                switch(BatteryHistory.segmentBetween(previous,p)){
+                    case SOLID:
+                        canvas.drawLine(lastX,lastY,x,y,paint);
+                        break;
+                    case DASHED:
+                        drawGap(canvas,lastX,lastY,x,y);
+                        canvas.drawCircle(lastX,lastY,2.7f*density,paint);
+                        canvas.drawCircle(x,y,2.7f*density,paint);
+                        break;
+                    case NONE:
+                        canvas.drawCircle(x,y,2.7f*density,paint);
+                        break;
+                }
+            }
             previous=p;lastX=x;lastY=y;
         }
         if(previous!=null)canvas.drawCircle(lastX,lastY,3.3f*density,paint);
+    }
+    private void drawGap(Canvas canvas,float x1,float y1,float x2,float y2){
+        // Use ordinary line segments so dashes also draw on hardware canvases before API 28.
+        float dx=x2-x1,dy=y2-y1,length=(float)Math.hypot(dx,dy);
+        if(length==0)return;
+        int count=Math.max(1,(int)Math.ceil(length/(9*density)));
+        paint.setColor(0xff5c8f96);
+        paint.setStrokeCap(Paint.Cap.BUTT);
+        for(int i=0;i<count;i++){
+            float from=(i+0.2f)/count,to=(i+0.8f)/count;
+            canvas.drawLine(x1+dx*from,y1+dy*from,x1+dx*to,y1+dy*to,paint);
+        }
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setColor(0xff126a73);
     }
 }

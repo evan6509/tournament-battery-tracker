@@ -18,8 +18,18 @@ public final class BatteryHistoryTest {
         check(a.size()==2&&a.get(0).points.size()==4&&a.get(1).label.equals("Backup, café"),"separate saved series");
         java.util.List<BatteryHistory.Point> points=new java.util.ArrayList<>(a.get(0).points);
         check(points.get(1).percent==75&&points.get(2).percent==79,"charge and discharge preserved");
-        check(BatteryHistory.joins(points.get(0),points.get(1)),"adjacent samples connect");
-        check(!BatteryHistory.joins(points.get(2),points.get(3)),"outages are not interpolated");
+        check(BatteryHistory.segmentBetween(points.get(0),points.get(1))==BatteryHistory.Segment.SOLID,
+            "adjacent readings use a solid line");
+        check(BatteryHistory.segmentBetween(points.get(2),points.get(3))==BatteryHistory.Segment.DASHED,
+            "connect longer gaps while distinguishing missing readings");
+        BatteryHistory.Point first=points.get(0);
+        check(BatteryHistory.segmentBetween(first,new BatteryHistory.Point(t+3*m,80))==BatteryHistory.Segment.SOLID,
+            "three-minute boundary is solid even at unchanged percentage");
+        check(BatteryHistory.segmentBetween(first,new BatteryHistory.Point(t+3*m+1,80))==BatteryHistory.Segment.DASHED,
+            "anything beyond the boundary is dashed");
+        check(BatteryHistory.segmentBetween(first,first)==BatteryHistory.Segment.NONE&&
+              BatteryHistory.segmentBetween(points.get(1),first)==BatteryHistory.Segment.NONE,
+            "do not draw non-forward segments");
         check(copy.series("event a",Selection.bit(2),t+8*m).isEmpty(),"hide unselected slots");
         check(copy.series("event b",Selection.ALL,t+8*m).get(0).last().percent==90,"event isolation persisted");
         check(a.get(0).pointsBetween(t+7*m,t+60*m).size()==1,"rolling window leaves old points behind");

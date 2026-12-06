@@ -33,7 +33,12 @@ final class BatteryHistory {
 
     private final Map<String,Series> data=new HashMap<>();
     private static String key(String scope,String device){return scope+"\n"+device;}
-    static boolean joins(Point a,Point b){return b.time>a.time&&b.time-a.time<=GAP;}
+    enum Segment { NONE, SOLID, DASHED }
+
+    static Segment segmentBetween(Point a,Point b){
+        if(b.time<=a.time)return Segment.NONE;
+        return b.time-a.time<=GAP?Segment.SOLID:Segment.DASHED;
+    }
 
     boolean record(String scope,String device,int slot,String label,long time,int percent){
         if(slot<1||slot>16||percent<0||percent>100||time<0)return false;
