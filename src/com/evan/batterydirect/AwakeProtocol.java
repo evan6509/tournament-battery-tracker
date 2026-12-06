@@ -44,11 +44,7 @@ final class AwakeProtocol {
         socket.setSoTimeout(1200);
         DataInputStream in=new DataInputStream(socket.getInputStream());
         DataOutputStream out=new DataOutputStream(socket.getOutputStream());
-        reply(in.readInt(),in,out,key,reading,control);
-    }
-
-    static void reply(int magic,DataInputStream in,DataOutputStream out,String key,
-                      Protocol.Reading reading,IntUnaryOperator control) throws Exception{
+        int magic=in.readInt();
         if(magic==Protocol.READ_MAGIC){Protocol.replyReading(in,out,key,reading);return;}
         if(magic!=MAGIC)return;
         byte[] client=new byte[12], server=Protocol.nonce();
