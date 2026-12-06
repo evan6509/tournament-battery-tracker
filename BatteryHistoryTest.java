@@ -1,0 +1,35 @@
+package com.evan.batterydirect;
+
+public final class BatteryHistoryTest {
+    private static void check(boolean pass,String why){if(!pass)throw new AssertionError(why);}
+    public static void main(String[] args){
+        long t=2*BatteryHistory.DAY,m=BatteryHistory.MINUTE;
+        BatteryHistory h=new BatteryHistory();
+        check(h.record("event a","tablet-a",1,"Field 1",t,80),"first reading");
+        check(!h.record("event a","tablet-a",1,"Field 1",t+1000,80),"polls do not oversample");
+        check(h.record("event a","tablet-a",1,"Field 1",t+m,75),"discharge");
+        check(h.record("event a","tablet-a",1,"Field 1",t+2*m,79),"charging");
+        check(h.record("event a","tablet-b",1,"Backup, café",t+2*m,60),"duplicate slot distinct");
+        check(h.record("event b","tablet-a",1,"Another field",t+2*m,90),"event isolation");
+        check(!h.record("event a","tablet-a",1,"Field 1",t+2*m,110),"invalid level rejected");
+        check(h.record("event a","tablet-a",1,"Field 1",t+8*m,76),"return after gap");
+        BatteryHistory copy=BatteryHistory.load("not a valid row\n"+h.save(t+8*m),t+8*m);
+        java.util.List<BatteryHistory.Series> a=copy.series("event a",Selection.bit(1),t+8*m);
+        check(a.size()==2&&a.get(0).points.size()==4&&a.get(1).label.equals("Backup, café"),"separate saved series");
+        java.util.List<BatteryHistory.Point> points=new java.util.ArrayList<>(a.get(0).points);
+        check(points.get(1).percent==75&&points.get(2).percent==79,"charge and discharge preserved");
+        check(BatteryHistory.joins(points.get(0),points.get(1)),"adjacent samples connect");
+        check(!BatteryHistory.joins(points.get(2),points.get(3)),"outages are not interpolated");
+        check(copy.series("event a",Selection.bit(2),t+8*m).isEmpty(),"hide unselected slots");
+        check(copy.series("event b",Selection.ALL,t+8*m).get(0).last().percent==90,"event isolation persisted");
+        check(a.get(0).pointsBetween(t+7*m,t+60*m).size()==1,"rolling window leaves old points behind");
+        check(a.get(0).pointsBetween(t+9*m,t+69*m).isEmpty(),"visible range expires without new samples");
+        check(copy.series("event a",Selection.ALL,t+BatteryHistory.DAY+9*m).isEmpty(),"history expires");
+        BatteryHistory backwards=BatteryHistory.load(h.save(t+8*m),t+m);
+        check(backwards.series("event a",Selection.ALL,t+m).get(0).last().time==t+m,"drop future readings");
+        BatteryHistory bound=new BatteryHistory();
+        for(int i=0;i<60;i++)bound.record("scope","peer-"+i,1,"Peer",t+i,80);
+        check(bound.series("scope",Selection.ALL,t+60).size()==48,"bounded devices");
+        System.out.println("Battery history tests passed");
+    }
+}

@@ -7,6 +7,9 @@ import android.content.*;
 import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.Typeface;
+import android.view.inputmethod.InputMethodManager;
 import com.google.zxing.common.BitMatrix;
 import android.net.nsd.*;
 import android.os.*;
@@ -24,7 +27,8 @@ public final class Main extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService updates=Executors.newSingleThreadExecutor();
     private final ExecutorService io=Executors.newFixedThreadPool(8);
-    private SharedPreferences p;
+    private SharedPreferences p,historyPrefs;
+    private BatteryHistory batteryHistory;
     private NsdManager nsd;
     private NsdManager.DiscoveryListener discovery;
     private NsdManager.ResolveListener resolve;
@@ -33,7 +37,15 @@ public final class Main extends Activity {
     private EditText key,slot,label;
     private CheckBox autoAwake,allowAwake,allowEventAwake;
     private TextView status;
-    private LinearLayout root,rows;
+    private static final int SURFACE=0xfff3f6fb, INK=0xff14243a, SUBTLE=0xff40556a, ACCENT=0xff126a73;
+    private static final long[] RANGES={60*BatteryHistory.MINUTE,360*BatteryHistory.MINUTE,BatteryHistory.DAY};
+    private LinearLayout root,rows,historyRows;
+    private ScrollView dashboardScroll,historyScroll;
+    private View historyBar;
+    private boolean showingHistory,historyDirty,historyScheduled;
+    private int historyRange=1;
+    private long nextHistoryRefreshAt;
+    private android.window.OnBackInvokedCallback historyBack;
     private Button generate,picker,updateButton,scan,pairings,showQr,notificationSettings;
     private static final int SCAN = 20;
     private Pairing.Routes routes = new Pairing.Routes("", new String[17]);
@@ -70,17 +82,61 @@ public final class Main extends Activity {
         Peer(NsdServiceInfo i,int s){info=i;slot=s;}
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private TextView text(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(0xff14243a);return v;}
+    private TextView text(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(INK);return v;}
     private EditText field(String hint,String value,int type,int limit){EditText v=new EditText(this);v.setHint(hint);v.setSingleLine(true);v.setInputType(type);v.setText(value);v.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(limit)});root.addView(v);return v;}
     private Button button(LinearLayout bar,String name,Runnable task){Button b=new Button(this);b.setText(name);b.setAllCaps(false);b.setOnClickListener(v->task.run());bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
+    private TextView heading(String value,int size){
+        TextView v=text(value,size);v.setTypeface(null,Typeface.BOLD);if(Build.VERSION.SDK_INT>=28)v.setAccessibilityHeading(true);return v;
+    }
+    private GradientDrawable surface(int color,int outline,int radius){
+        GradientDrawable bg=new GradientDrawable();bg.setColor(color);bg.setCornerRadius(dp(radius));
+        if(outline!=0)bg.setStroke(dp(1),outline);
+        return bg;
+    }
+    private ScrollView pageScroll(){ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);return scroll;}
+    private LinearLayout pageContent(){
+        LinearLayout content=new LinearLayout(this);content.setOrientation(1);
+        content.setPadding(dp(16),dp(12),dp(16),dp(20));return content;
+    }
+    private void configureBars(FrameLayout frame){
+        Window window=getWindow();
+        window.setStatusBarColor(Build.VERSION.SDK_INT>=30?Color.TRANSPARENT:SURFACE);
+        window.setNavigationBarColor(Build.VERSION.SDK_INT>=30?Color.TRANSPARENT:SURFACE);
+        if(Build.VERSION.SDK_INT>=30){
+            window.setDecorFitsSystemWindows(false);
+            WindowInsetsController controller=window.getInsetsController();
+            if(controller!=null){
+                int light=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(light,light);
+            }
+            frame.setOnApplyWindowInsetsListener((v,in)->{
+                android.graphics.Insets bars=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                int keyboard=in.getInsets(WindowInsets.Type.ime()).bottom;
+                v.setPadding(bars.left,bars.top,bars.right,Math.max(bars.bottom,keyboard));
+                return in;
+            });
+            frame.requestApplyInsets();
+        }else{
+            View decor=window.getDecorView();
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility()|View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|
+                View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+    }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);p=getSharedPreferences("setup",MODE_PRIVATE);nsd=getSystemService(NsdManager.class);
         if(!p.contains("id"))p.edit().putString("id",UUID.randomUUID().toString().substring(0,8)).apply();
-        ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true);root=new LinearLayout(this);
-        root.setOrientation(1);root.setPadding(dp(16),dp(16),dp(16),dp(24));root.setBackgroundColor(0xfff3f6fb);
-        scroll.addView(root);setContentView(scroll);
-        if(Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((v,in)->{android.graphics.Insets bars=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(dp(16)+bars.left,dp(16)+bars.top,dp(16)+bars.right,dp(24)+bars.bottom);return in;});
-        root.addView(text("Tournament Battery Direct",25));
+        if(state!=null)historyRange=Math.max(0,Math.min(RANGES.length-1,state.getInt("historyRange",1)));
+        historyPrefs=getSharedPreferences("battery_history",MODE_PRIVATE);
+        batteryHistory=BatteryHistory.load(historyPrefs.getString("samples",""),System.currentTimeMillis());
+        FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(SURFACE);
+        dashboardScroll=pageScroll();root=pageContent();dashboardScroll.addView(root);
+        historyScroll=pageScroll();historyScroll.setVisibility(View.GONE);buildHistoryPage();
+        frame.addView(dashboardScroll,new FrameLayout.LayoutParams(-1,-1));
+        frame.addView(historyScroll,new FrameLayout.LayoutParams(-1,-1));
+        setContentView(frame);configureBars(frame);
+        TextView eyebrow=text("TOURNAMENT TOOLS",12);eyebrow.setTextColor(ACCENT);
+        eyebrow.setTypeface(null,Typeface.BOLD);eyebrow.setLetterSpacing(.12f);root.addView(eyebrow);
+        root.addView(heading("Tournament Battery Direct",25));
         RadioGroup role=new RadioGroup(this);role.setOrientation(RadioGroup.HORIZONTAL);root.addView(role);
         dash=new RadioButton(this);dash.setId(View.generateViewId());dash.setText("Dashboard");role.addView(dash);
         tab=new RadioButton(this);tab.setId(View.generateViewId());tab.setText("Tablet");role.addView(tab);
@@ -115,10 +171,26 @@ public final class Main extends Activity {
         scan=button(qrBar,"Scan tablet QR",()->startActivityForResult(new Intent(this,PairScanner.class),SCAN));
         pairings=button(qrBar,"Manage pairings",this::managePairings);
         showQr=button(qrBar,"Show pairing QR",this::showPairing);
-        status=text("",15);status.setPadding(0,dp(12),0,dp(8));root.addView(status);
+        LinearLayout toolsBar=new LinearLayout(this);historyBar=toolsBar;root.addView(toolsBar);
+        Button historyButton=button(toolsBar,"Battery history",this::openHistory);
+        historyButton.setTextColor(ACCENT);historyButton.setTypeface(null,Typeface.BOLD);
+        status=text("",15);status.setPadding(dp(12),dp(10),dp(12),dp(10));status.setTextColor(INK);
+        status.setBackground(surface(0xffe2eff3,0,12));
+        LinearLayout.LayoutParams statusParams=new LinearLayout.LayoutParams(-1,-2);
+        statusParams.setMargins(0,dp(8),0,dp(10));root.addView(status,statusParams);
         rows=new LinearLayout(this);rows.setOrientation(1);root.addView(rows);
-        role.setOnCheckedChangeListener((g,id)->{boolean t=id==tab.getId();if(t)stopWatch();slot.setVisibility(t?0:8);label.setVisibility(t?0:8);autoAwake.setVisibility(t?0:8);allowAwake.setVisibility(t?0:8);allowEventAwake.setVisibility(t?0:8);generate.setVisibility(t?8:0);picker.setVisibility(t?8:0);notificationSettings.setVisibility(t?0:8);scan.setVisibility(t?8:0);pairings.setVisibility(t?8:0);showQr.setVisibility(t?0:8);rows.setVisibility(t?8:0);status.setText(t?Reporter.displayStatus():"Scan a tablet QR, or use an event code.");});
+        role.setOnCheckedChangeListener((g,id)->{boolean t=id==tab.getId();if(t)stopWatch();slot.setVisibility(t?0:8);label.setVisibility(t?0:8);autoAwake.setVisibility(t?0:8);allowAwake.setVisibility(t?0:8);allowEventAwake.setVisibility(t?0:8);generate.setVisibility(t?8:0);picker.setVisibility(t?8:0);notificationSettings.setVisibility(t?0:8);scan.setVisibility(t?8:0);pairings.setVisibility(t?8:0);showQr.setVisibility(t?0:8);rows.setVisibility(t?8:0);historyBar.setVisibility(t?8:0);status.setText(t?Reporter.displayStatus():"Scan a tablet QR, or use an event code.");});
         role.check(p.getBoolean("tablet",false)?tab.getId():dash.getId());
+        if(state!=null&&dash.isChecked()){
+            if(state.getBoolean("watchDashboard"))startDashboard(p.getString("key",""));
+            if(state.getBoolean("showingHistory"))openHistory();
+        }
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        super.onSaveInstanceState(state);
+        state.putBoolean("watchDashboard",watch);
+        state.putBoolean("showingHistory",showingHistory);
+        state.putInt("historyRange",historyRange);
     }
     void start(){
         String k=key.getText().toString().trim();
@@ -394,6 +466,12 @@ public final class Main extends Activity {
                 if(result!=null && peer.present && result.reading.slot==peer.slot){
                     peer.data=result.reading;peer.seen=receivedAt;peer.awakeState=result.state;
                     peer.legacy=result.state==AwakeProtocol.UNSUPPORTED;
+                    long wallTime=System.currentTimeMillis();
+                    if(batteryHistory.record(selectionKey(code),peer.info.getServiceName(),peer.slot,
+                        peer.data.label,wallTime,peer.data.level)){
+                        historyDirty=true;
+                        if(!historyScheduled){historyScheduled=true;ui.postDelayed(historyFlush,5000);}
+                    }
                     String pref=selectionKey(code)+"_label_"+peer.slot;
                     if(!peer.data.label.equals(p.getString(pref,"")))p.edit().putString(pref,peer.data.label).apply();
                     if(command!=AwakeProtocol.QUERY){
@@ -425,12 +503,121 @@ public final class Main extends Activity {
         peer.awakeSending=true;poll(peer);show();
     }
     @Override public void onStart(){
-        super.onStart();visible=true;begin();ui.post(pollTick);ui.post(displayTick);
+        super.onStart();visible=true;begin();nextHistoryRefreshAt=0;ui.post(pollTick);ui.post(displayTick);
     }
     @Override public void onStop(){
-        visible=false;ui.removeCallbacks(pollTick);ui.removeCallbacks(displayTick);stopDiscovery();super.onStop();
+        visible=false;ui.removeCallbacks(pollTick);ui.removeCallbacks(displayTick);ui.removeCallbacks(historyFlush);
+        historyScheduled=false;saveHistory();stopDiscovery();super.onStop();
     }
-    @Override public void onDestroy(){io.shutdownNow();updates.shutdownNow();super.onDestroy();}
+    @Override public void onDestroy(){
+        if(Build.VERSION.SDK_INT>=33&&historyBack!=null)getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(historyBack);
+        io.shutdownNow();updates.shutdownNow();super.onDestroy();
+    }
+    @Override public void onBackPressed(){if(showingHistory)closeHistory();else super.onBackPressed();}
+
+    private void buildHistoryPage(){
+        LinearLayout page=pageContent();historyScroll.addView(page);
+        LinearLayout buttons=new LinearLayout(this);page.addView(buttons);
+        button(buttons,"‹ Dashboard",this::closeHistory);
+        page.addView(heading("Battery history",26));
+        TextView caption=text("Battery percentage over time for selected tablets.",15);
+        caption.setTextColor(SUBTLE);caption.setPadding(0,dp(4),0,dp(8));page.addView(caption);
+        LinearLayout ranges=new LinearLayout(this);page.addView(ranges);
+        Button[] rangeButtons=new Button[3];
+        String[] labels={"1 hour","6 hours","24 hours"};
+        for(int i=0;i<labels.length;i++){
+            final int range=i;
+            rangeButtons[i]=button(ranges,labels[i],()->{
+                historyRange=range;
+                updateRangeButtons(rangeButtons);
+                renderHistory();
+            });
+        }
+        updateRangeButtons(rangeButtons);
+        historyRows=new LinearLayout(this);historyRows.setOrientation(1);page.addView(historyRows);
+    }
+
+    private void updateRangeButtons(Button[] buttons){
+        for(int i=0;i<buttons.length;i++){
+            boolean active=i==historyRange;
+            buttons[i].setEnabled(!active);
+            buttons[i].setSelected(active);
+            buttons[i].setTextColor(active?ACCENT:INK);
+            buttons[i].setTypeface(null,active?Typeface.BOLD:Typeface.NORMAL);
+        }
+    }
+
+    private void openHistory(){
+        if(showingHistory)return;
+        InputMethodManager ime=getSystemService(InputMethodManager.class);
+        if(ime!=null)ime.hideSoftInputFromWindow(root.getWindowToken(),0);
+        root.clearFocus();showingHistory=true;
+        dashboardScroll.setVisibility(View.GONE);historyScroll.setVisibility(View.VISIBLE);
+        historyScroll.scrollTo(0,0);renderHistory();
+        if(Build.VERSION.SDK_INT>=33){
+            historyBack=this::closeHistory;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,historyBack);
+        }
+    }
+
+    private void closeHistory(){
+        if(!showingHistory)return;
+        showingHistory=false;historyScroll.setVisibility(View.GONE);dashboardScroll.setVisibility(View.VISIBLE);
+        if(Build.VERSION.SDK_INT>=33&&historyBack!=null){
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(historyBack);historyBack=null;
+        }
+        show();
+    }
+
+    private void saveHistory(){
+        if(!historyDirty)return;
+        historyDirty=false;
+        historyPrefs.edit().putString("samples",batteryHistory.save(System.currentTimeMillis())).apply();
+    }
+
+    private final Runnable historyFlush=()->{
+        historyScheduled=false;saveHistory();
+        if(showingHistory)renderHistory();
+    };
+
+    private void renderHistory(){
+        nextHistoryRefreshAt=SystemClock.elapsedRealtime()+30_000;
+        long end=System.currentTimeMillis(),start=end-RANGES[historyRange];
+        String historyCode=watch?code:p.getString("key","");
+        String scope=selectionKey(historyCode);
+        int eligible=Protocol.valid(historyCode)?Selection.ALL:pairingMask(savedPairings());
+        int mask=watch?selection:p.getInt(scope,eligible)&eligible;
+        historyRows.removeAllViews();
+        java.text.DateFormat clock=android.text.format.DateFormat.getTimeFormat(this);
+        List<BatteryHistory.Series> all=batteryHistory.series(scope,mask,end);
+        int[] copies=new int[17];for(BatteryHistory.Series series:all)copies[series.slot]++;
+        for(BatteryHistory.Series series:all){
+            List<BatteryHistory.Point> points=series.pointsBetween(start,end);
+            if(points.isEmpty())continue;
+            LinearLayout card=new LinearLayout(this);card.setOrientation(1);
+            card.setPadding(dp(14),dp(12),dp(14),dp(10));
+            card.setBackground(surface(Color.WHITE,0xffd9e3eb,14));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+            lp.topMargin=dp(10);historyRows.addView(card,lp);
+            String title=(series.label.isEmpty()?"Tablet "+series.slot:series.label+"  ·  #"+series.slot);
+            if(copies[series.slot]>1)title+="  ·  …"+series.device.substring(Math.max(0,series.device.length()-4));
+            card.addView(heading(title,17));
+            BatteryHistory.Point last=points.get(points.size()-1);
+            TextView reading=text(last.percent+"% last recorded at "+clock.format(new Date(last.time)),14);
+            reading.setTextColor(SUBTLE);card.addView(reading);
+            card.addView(new BatteryPlot(this,points,start,end),new LinearLayout.LayoutParams(-1,dp(148)));
+        }
+        if(historyRows.getChildCount()==0){
+            TextView empty=text(mask==0?"No tablets selected. Choose tablets on the dashboard first.":
+                "No readings in this time range. Start the dashboard and leave it open to collect readings.",15);
+            empty.setPadding(dp(14),dp(14),dp(14),dp(14));
+            empty.setBackground(surface(Color.WHITE,0xffd9e3eb,14));historyRows.addView(empty);
+        }else{
+            TextView footer=text("Stored on this phone. Gaps mean no recent readings.",13);
+            footer.setTextColor(SUBTLE);footer.setPadding(0,dp(12),0,0);historyRows.addView(footer);
+        }
+    }
     private final Runnable pollTick=new Runnable(){public void run(){
         if(!visible)return;
         if(watch){nextResolve();for(Peer peer:peers.values())poll(peer);}
@@ -439,7 +626,10 @@ public final class Main extends Activity {
     private final Runnable displayTick=new Runnable(){public void run(){
         if(!visible)return;
         if(tab.isChecked())status.setText(Reporter.displayStatus());
-        else if(watch){
+        else if(showingHistory){
+            // Advance the time window even in an outage, without waiting for a reading.
+            if(SystemClock.elapsedRealtime()>=nextHistoryRefreshAt)renderHistory();
+        }else if(watch){
             long now=SystemClock.elapsedRealtime();
             if(now>=nextStaleAt)show();
             else for(AgeLabel age:ageLabels)age.update(now);
@@ -563,7 +753,7 @@ public final class Main extends Activity {
         if(draft[0]==0)dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText("Select all");
     }
     private void show(){
-        if(!watch)return;
+        if(!watch||showingHistory)return;
         long now=SystemClock.elapsedRealtime();
         ageLabels.clear();nextStaleAt=Long.MAX_VALUE;
         Peer[] selected=new Peer[17];int[] copies=new int[17];
@@ -584,20 +774,28 @@ public final class Main extends Activity {
         for(int i:slots){
             Peer peer=selected[i];
             String title=peer==null?"Tablet "+i:peer.data.label+"  •  #"+i;
-            TextView name=text(title,17);name.setPadding(dp(12),dp(8),dp(12),0);
-            TextView detail=text("Not seen",14);detail.setPadding(dp(12),0,dp(12),dp(8));
+            LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setPadding(dp(14),dp(6),dp(14),0);
+            TextView name=heading(title,17);
+            header.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+            TextView level=text(peer==null?"—":peer.data.level+"%",24);
+            level.setTypeface(null,Typeface.BOLD);
+            level.setTextColor(peer!=null&&copies[i]==1&&peer.data.level<=20&&!peer.data.plugged?0xff9b3416:
+                copies[i]==1?ACCENT:SUBTLE);
+            level.setPadding(dp(8),0,0,0);header.addView(level);
+            TextView detail=text("Not seen",14);detail.setTextColor(SUBTLE);
+            detail.setPadding(dp(14),0,dp(14),dp(8));
             if(peer!=null){
                 Protocol.Reading d=peer.data;
-                String prefix=(copies[i]>1?"DUPLICATE SLOT • ":copies[i]==0?"STALE • ":"")+d.level+"% • "+
-                    (d.plugged?"Plugged in":"On battery")+" • ";
+                String prefix=(copies[i]>1?"DUPLICATE SLOT • ":copies[i]==0?"STALE • ":"")+(d.plugged?"Plugged in":"On battery")+" • ";
                 String suffix=d.delta==101?"":" • "+(d.delta>0?"+":"")+d.delta+" pts (recent)";
                 AgeLabel age=new AgeLabel(detail,peer.seen,prefix,suffix);
                 ageLabels.add(age);age.update(now);
             }
             if(peer!=null&&(copies[i]!=1||(peer.data.level<=20&&!peer.data.plugged)))detail.setTextColor(0xff9b3416);
-            LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setBackgroundColor(Color.WHITE);
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);
-            rows.addView(card,lp);card.addView(name);card.addView(detail);
+            LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setBackground(surface(Color.WHITE,0xffd9e3eb,14));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(8);
+            rows.addView(card,lp);card.addView(header);card.addView(detail);
             if(peer!=null&&peer.awakeState!=AwakeProtocol.UNSUPPORTED){
                 if(!DashboardAwakePolicy.showSwitch(peer.data.plugged,peer.awakeState)){
                     TextView awakeInfo=text(peer.data.plugged?"Screen timeout managed by Android on power":

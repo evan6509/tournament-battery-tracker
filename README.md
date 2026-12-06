@@ -21,6 +21,10 @@ While tablet reporting runs, the app keeps an already awake, unlocked screen on 
 
 To pause it locally, uncheck **Keep screen awake on battery while reporting**. For dashboard overrides, check **Allow Stay awake from the QR-paired phone** on a QR tablet, or **Allow Stay awake from devices with the event code** on a manual tablet. These permissions are separate and off by default; enabling QR control does not opt the tablet into event-code control. Anyone on the local network who knows the shared event code can control an opted-in manual tablet, so use **New code** to generate a random code and keep it private. While plugged in, the dashboard allows an active hold reported by an older tablet to be turned off, but cannot turn a hold on. A remote pause lasts for the current reporting session until resumed, or until phone control is revoked. Pressing the power button can still turn the screen off; the app never wakes or unlocks it. Stopping tablet reporting releases the hold. Test on the real tablet before relying on it across the fleet, since leaving displays on drains batteries faster.
 
+### View battery history
+
+On the dashboard, tap **Battery history** and select 1, 6, or 24 hours. Each selected tablet has its own battery percentage chart. The phone samples about once a minute while the dashboard or history page is open and monitoring; the phone keeps and displays its latest 24 hours of history. Gaps show missing readings. History begins after updating and is not reconstructed from earlier readings. Open the dashboard again to resume recording after leaving the app.
+
 ### Updating older tablets
 
 If v0.3.2 or v0.3.3 rejects an update on Android 9 or 10 with “APK version or signing key did not match,” install the first fixed, officially signed release over the existing app once, using Android's installer or USB (`adb install -r <official-release.apk>`). Do not uninstall the app or clear its data. Then use **Check for updates** inside the app for later releases. A genuine signing-key mismatch is still rejected.
