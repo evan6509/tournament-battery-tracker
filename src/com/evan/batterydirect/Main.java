@@ -418,9 +418,9 @@ public final class Main extends Activity {
     private void requestAwake(Peer peer,int copies,boolean on){
         if(!watch||copies!=1||peer.address==null||!peer.present||
             !ReadingAge.fresh(SystemClock.elapsedRealtime(),peer.seen)||peer.awakeSending)return;
-        if(peer.data==null||peer.data.plugged)return;
+        if(peer.data==null)return;
         if(peer.awakeState==AwakeProtocol.OPT_IN){message("Enable Stay awake and remote control on the tablet first.");return;}
-        if(peer.awakeState==AwakeProtocol.UNSUPPORTED)return;
+        if(!DashboardAwakePolicy.allowRequest(peer.data.plugged,peer.awakeState,on))return;
         peer.pendingAwake=on?AwakeProtocol.ENABLE:AwakeProtocol.DISABLE;
         peer.awakeSending=true;poll(peer);show();
     }
@@ -599,7 +599,7 @@ public final class Main extends Activity {
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);
             rows.addView(card,lp);card.addView(name);card.addView(detail);
             if(peer!=null&&peer.awakeState!=AwakeProtocol.UNSUPPORTED){
-                if(peer.data.plugged||peer.awakeState==AwakeProtocol.OPT_IN){
+                if(!DashboardAwakePolicy.showSwitch(peer.data.plugged,peer.awakeState)){
                     TextView awakeInfo=text(peer.data.plugged?"Screen timeout managed by Android on power":
                         "Stay awake: allow remote control on tablet",14);
                     awakeInfo.setPadding(dp(12),0,dp(12),dp(8));
