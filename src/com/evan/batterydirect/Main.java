@@ -44,6 +44,7 @@ public final class Main extends Activity {
     private View historyBar;
     private boolean showingHistory,historyDirty,historyScheduled;
     private int historyRange=1;
+    private long nextHistoryRefreshAt;
     private android.window.OnBackInvokedCallback historyBack;
     private Button generate,picker,updateButton,scan,pairings,showQr,notificationSettings;
     private static final int SCAN = 20;
@@ -502,7 +503,7 @@ public final class Main extends Activity {
         peer.awakeSending=true;poll(peer);show();
     }
     @Override public void onStart(){
-        super.onStart();visible=true;begin();ui.post(pollTick);ui.post(displayTick);
+        super.onStart();visible=true;begin();nextHistoryRefreshAt=0;ui.post(pollTick);ui.post(displayTick);
     }
     @Override public void onStop(){
         visible=false;ui.removeCallbacks(pollTick);ui.removeCallbacks(displayTick);ui.removeCallbacks(historyFlush);
@@ -581,6 +582,7 @@ public final class Main extends Activity {
     };
 
     private void renderHistory(){
+        nextHistoryRefreshAt=SystemClock.elapsedRealtime()+30_000;
         long end=System.currentTimeMillis(),start=end-RANGES[historyRange];
         String historyCode=watch?code:p.getString("key","");
         String scope=selectionKey(historyCode);
@@ -591,8 +593,7 @@ public final class Main extends Activity {
         List<BatteryHistory.Series> all=batteryHistory.series(scope,mask,end);
         int[] copies=new int[17];for(BatteryHistory.Series series:all)copies[series.slot]++;
         for(BatteryHistory.Series series:all){
-            ArrayList<BatteryHistory.Point> points=new ArrayList<>();
-            for(BatteryHistory.Point point:series.points)if(point.time>=start)points.add(point);
+            List<BatteryHistory.Point> points=series.pointsBetween(start,end);
             if(points.isEmpty())continue;
             LinearLayout card=new LinearLayout(this);card.setOrientation(1);
             card.setPadding(dp(14),dp(12),dp(14),dp(10));
@@ -625,7 +626,10 @@ public final class Main extends Activity {
     private final Runnable displayTick=new Runnable(){public void run(){
         if(!visible)return;
         if(tab.isChecked())status.setText(Reporter.displayStatus());
-        else if(watch&&!showingHistory){
+        else if(showingHistory){
+            // Advance the time window even in an outage, without waiting for a reading.
+            if(SystemClock.elapsedRealtime()>=nextHistoryRefreshAt)renderHistory();
+        }else if(watch){
             long now=SystemClock.elapsedRealtime();
             if(now>=nextStaleAt)show();
             else for(AgeLabel age:ageLabels)age.update(now);

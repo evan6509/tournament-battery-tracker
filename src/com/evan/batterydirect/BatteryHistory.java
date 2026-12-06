@@ -24,6 +24,11 @@ final class BatteryHistory {
             this.scope=scope;this.device=device;this.slot=slot;this.label=label;
         }
         Point last(){return points.peekLast();}
+        List<Point> pointsBetween(long start,long end){
+            List<Point> visible=new ArrayList<>();
+            for(Point point:points)if(point.time>=start&&point.time<=end)visible.add(point);
+            return visible;
+        }
     }
 
     private final Map<String,Series> data=new HashMap<>();

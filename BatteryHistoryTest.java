@@ -22,6 +22,8 @@ public final class BatteryHistoryTest {
         check(!BatteryHistory.joins(points.get(2),points.get(3)),"outages are not interpolated");
         check(copy.series("event a",Selection.bit(2),t+8*m).isEmpty(),"hide unselected slots");
         check(copy.series("event b",Selection.ALL,t+8*m).get(0).last().percent==90,"event isolation persisted");
+        check(a.get(0).pointsBetween(t+7*m,t+60*m).size()==1,"rolling window leaves old points behind");
+        check(a.get(0).pointsBetween(t+9*m,t+69*m).isEmpty(),"visible range expires without new samples");
         check(copy.series("event a",Selection.ALL,t+BatteryHistory.DAY+9*m).isEmpty(),"history expires");
         BatteryHistory backwards=BatteryHistory.load(h.save(t+8*m),t+m);
         check(backwards.series("event a",Selection.ALL,t+m).get(0).last().time==t+m,"drop future readings");
