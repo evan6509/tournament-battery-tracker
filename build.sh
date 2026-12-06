@@ -11,7 +11,10 @@ rm -rf build/classes build/dex
 mkdir -p build/classes build/dex
 "$BUILD_TOOLS/aapt2" link -o build/base.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml
 javac --release 8 -classpath "$ANDROID_JAR:$qr_jar" -d build/classes $(find src -name '*.java' | sort)
-"$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" --output build/dex "$qr_jar" $(find build/classes -name '*.class' | sort)
+# javac reads the verified JAR. Stage its bytecode alongside our compiled classes
+# so D8 only receives class files, not a cached archive path.
+unzip -q "$qr_jar" 'com/google/zxing/*.class' -d build/classes
+"$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" --output build/dex $(find build/classes -name '*.class' | sort)
 cp build/base.apk build/unaligned.apk
 (cd build/dex && zip -q -X ../unaligned.apk classes*.dex)
 mkdir -p build/assets
