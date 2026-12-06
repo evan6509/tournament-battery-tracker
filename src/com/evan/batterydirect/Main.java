@@ -53,7 +53,8 @@ public final class Main extends Activity {
     private Button reportButton;
     private boolean updateBusy;
     private static final int SCAN = 20, LOCK_ADMIN = 21;
-    private String pendingLockRoute="";
+    private static final String LOCK_CONSENT_STATE="pending_lock_consent";
+    private String pendingLockConsent="";
     private Pairing.Routes routes = new Pairing.Routes("", new String[17]);
     private boolean watch,visible;
     private String code="";
@@ -131,7 +132,10 @@ public final class Main extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);p=getSharedPreferences("setup",MODE_PRIVATE);nsd=getSystemService(NsdManager.class);
         if(!p.contains("id"))p.edit().putString("id",UUID.randomUUID().toString().substring(0,8)).apply();
-        if(state!=null)historyRange=Math.max(0,Math.min(RANGES.length-1,state.getInt("historyRange",1)));
+        if(state!=null){
+            historyRange=Math.max(0,Math.min(RANGES.length-1,state.getInt("historyRange",1)));
+            pendingLockConsent=state.getString(LOCK_CONSENT_STATE,"");
+        }
         historyPrefs=getSharedPreferences("battery_history",MODE_PRIVATE);
         batteryHistory=BatteryHistory.load(historyPrefs.getString("samples",""),System.currentTimeMillis());
         FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(SURFACE);
@@ -191,6 +195,7 @@ public final class Main extends Activity {
         super.onSaveInstanceState(state);
         state.putBoolean("showingHistory",showingHistory);
         state.putInt("historyRange",historyRange);
+        if(!pendingLockConsent.isEmpty())state.putString(LOCK_CONSENT_STATE,pendingLockConsent);
     }
 
     private ImageButton toolbarIcon(boolean qr,String description){
@@ -313,7 +318,7 @@ public final class Main extends Activity {
             .setNegativeButton("Close",null);
         if(!enabled)dialog.setPositiveButton("Enable",(d,w)->enableRemoteLock());
         if(active||p.contains(TabletLockAdmin.OPT_IN))dialog.setNeutralButton("Disable",(d,w)->{
-            pendingLockRoute="";
+            pendingLockConsent="";
             p.edit().remove(TabletLockAdmin.OPT_IN).apply();
             try{
                 if(TabletLockAdmin.active(this))
@@ -333,12 +338,12 @@ public final class Main extends Activity {
             message("Remote screen lock enabled.");
             return;
         }
-        pendingLockRoute=route;
+        pendingLockConsent=LockProtocol.consentFingerprint(route);
         Intent consent=new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
             .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN,TabletLockAdmin.component(this))
             .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,"Allow only screen locking from an authenticated QR-paired dashboard.");
         try{startActivityForResult(consent,LOCK_ADMIN);}
-        catch(RuntimeException e){pendingLockRoute="";message("Android device admin permission isn’t available on this tablet.");}
+        catch(RuntimeException e){pendingLockConsent="";message("Android device admin permission isn’t available on this tablet.");}
     }
 
     private void openNotificationSettings(){
@@ -432,10 +437,11 @@ public final class Main extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==LOCK_ADMIN){
-            String requested=pendingLockRoute;pendingLockRoute="";
-            if(result==RESULT_OK&&!requested.isEmpty()&&requested.equals(TabletLockAdmin.currentRoute(p))&&
+            String requested=pendingLockConsent;pendingLockConsent="";
+            String current=TabletLockAdmin.currentRoute(p);
+            if(result==RESULT_OK&&!requested.isEmpty()&&requested.equals(LockProtocol.consentFingerprint(current))&&
                 TabletLockAdmin.active(this)&&TabletLockAdmin.secured(this)){
-                p.edit().putString(TabletLockAdmin.OPT_IN,requested).apply();
+                p.edit().putString(TabletLockAdmin.OPT_IN,current).apply();
                 message("Remote screen lock enabled.");
             }
             return;

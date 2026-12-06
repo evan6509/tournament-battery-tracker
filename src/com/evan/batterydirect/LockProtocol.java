@@ -6,12 +6,26 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.util.function.IntSupplier;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Base64;
 
 /** One QR-key authenticated screen-lock request, bound to a slot and a fresh tablet challenge. */
 final class LockProtocol {
     static final int MAGIC=0x56424133;
     static final String TXT="lock";
     static final int ACCEPTED=0, OPT_IN=1, NO_CREDENTIAL=2, UNAVAILABLE=3;
+
+    // Bind Android's pending consent to the exact QR route without putting the key in saved UI state.
+    static String consentFingerprint(String route){
+        if(route.isEmpty())return "";
+        try{
+            byte[] digest=MessageDigest.getInstance("SHA-256")
+                .digest(("vexbattery lock consent "+route).getBytes(StandardCharsets.UTF_8));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
+        }catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
+    }
 
     private static byte[] context(int direction,byte[] client,byte[] tablet){
         byte[] aad=new byte[25];

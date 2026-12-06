@@ -37,6 +37,13 @@ public final class LockProtocolTest {
     }
 
     public static void main(String[] args) throws Exception {
+        String consent=LockProtocol.consentFingerprint("5:"+KEY);
+        check(!consent.contains(KEY)&&consent.equals(LockProtocol.consentFingerprint("5:"+KEY)),
+            "saved consent is a stable fingerprint and does not include the QR key");
+        check(!consent.equals(LockProtocol.consentFingerprint("6:"+KEY))&&
+              !consent.equals(LockProtocol.consentFingerprint("5:0123456789ABCDEZ"))&&
+              !consent.equals(LockProtocol.consentFingerprint("")),
+            "consent is invalidated when the QR route changes or disappears");
         AtomicInteger actionCount=new AtomicInteger();
         IntSupplier apply=()->{actionCount.incrementAndGet();return LockProtocol.ACCEPTED;};
         try(Server server=new Server(apply)){
