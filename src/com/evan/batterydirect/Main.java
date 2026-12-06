@@ -701,7 +701,7 @@ public final class Main extends Activity {
             empty.setPadding(dp(14),dp(14),dp(14),dp(14));
             empty.setBackground(surface(Color.WHITE,0xffd9e3eb,14));historyRows.addView(empty);
         }else{
-            TextView footer=text("Stored on this phone. Gaps mean no recent readings.",13);
+            TextView footer=text("Stored on this phone. Dashed lines mark gaps in readings.",13);
             footer.setTextColor(SUBTLE);footer.setPadding(0,dp(12),0,0);historyRows.addView(footer);
         }
     }
