@@ -3,6 +3,7 @@ package com.evan.batterydirect;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
+import android.app.admin.DevicePolicyManager;
 import android.content.*;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -51,7 +52,9 @@ public final class Main extends Activity {
     private android.window.OnBackInvokedCallback historyBack;
     private Button reportButton;
     private boolean updateBusy;
-    private static final int SCAN = 20;
+    private static final int SCAN = 20, LOCK_ADMIN = 21;
+    private static final String LOCK_CONSENT_STATE="pending_lock_consent";
+    private String pendingLockConsent="";
     private Pairing.Routes routes = new Pairing.Routes("", new String[17]);
     private boolean watch,visible;
     private String code="";
@@ -82,7 +85,7 @@ public final class Main extends Activity {
         long seen,resolveAfter;
         Protocol.Reading data;
         int awakeState=AwakeProtocol.UNSUPPORTED, pendingAwake=AwakeProtocol.QUERY;
-        boolean legacy,awakeSending;
+        boolean legacy,awakeSending,lockCapable,lockSending;
         Peer(NsdServiceInfo i,int s){info=i;slot=s;}
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -129,7 +132,10 @@ public final class Main extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);p=getSharedPreferences("setup",MODE_PRIVATE);nsd=getSystemService(NsdManager.class);
         if(!p.contains("id"))p.edit().putString("id",UUID.randomUUID().toString().substring(0,8)).apply();
-        if(state!=null)historyRange=Math.max(0,Math.min(RANGES.length-1,state.getInt("historyRange",1)));
+        if(state!=null){
+            historyRange=Math.max(0,Math.min(RANGES.length-1,state.getInt("historyRange",1)));
+            pendingLockConsent=state.getString(LOCK_CONSENT_STATE,"");
+        }
         historyPrefs=getSharedPreferences("battery_history",MODE_PRIVATE);
         batteryHistory=BatteryHistory.load(historyPrefs.getString("samples",""),System.currentTimeMillis());
         FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(SURFACE);
@@ -189,6 +195,7 @@ public final class Main extends Activity {
         super.onSaveInstanceState(state);
         state.putBoolean("showingHistory",showingHistory);
         state.putInt("historyRange",historyRange);
+        if(!pendingLockConsent.isEmpty())state.putString(LOCK_CONSENT_STATE,pendingLockConsent);
     }
 
     private ImageButton toolbarIcon(boolean qr,String description){
@@ -225,6 +232,7 @@ public final class Main extends Activity {
         if(tab.isChecked()){
             menu.getMenu().add("Enter event code").setOnMenuItemClickListener(i->{editEventCode(true);return true;});
             menu.getMenu().add("Notification settings").setOnMenuItemClickListener(i->{openNotificationSettings();return true;});
+            menu.getMenu().add("Remote screen lock").setOnMenuItemClickListener(i->{showLockPermission();return true;});
         }else{
             menu.getMenu().add("Choose tablets").setOnMenuItemClickListener(i->{chooseTablets();return true;});
             menu.getMenu().add("Manage pairings").setOnMenuItemClickListener(i->{managePairings();return true;});
@@ -300,6 +308,44 @@ public final class Main extends Activity {
         startForegroundService(new Intent(this,Reporter.class));
         status.setText("Starting monitoring…");
     }
+    private void showLockPermission(){
+        String route=TabletLockAdmin.currentRoute(p);
+        boolean active=TabletLockAdmin.active(this);
+        boolean enabled=active&&!route.isEmpty()&&route.equals(p.getString(TabletLockAdmin.OPT_IN,""));
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Remote screen lock")
+            .setMessage(enabled?"An authenticated QR-paired dashboard can lock this screen while the tablet is reporting. It cannot unlock the tablet.":
+                "Allow a dashboard paired by QR to lock this screen while the tablet is reporting. Requires a tablet PIN, pattern, or password and Android device admin permission for locking only.")
+            .setNegativeButton("Close",null);
+        if(!enabled)dialog.setPositiveButton("Enable",(d,w)->enableRemoteLock());
+        if(active||p.contains(TabletLockAdmin.OPT_IN))dialog.setNeutralButton("Disable",(d,w)->{
+            pendingLockConsent="";
+            p.edit().remove(TabletLockAdmin.OPT_IN).apply();
+            try{
+                if(TabletLockAdmin.active(this))
+                    getSystemService(DevicePolicyManager.class).removeActiveAdmin(TabletLockAdmin.component(this));
+            }catch(RuntimeException ignored){}
+            message("Remote screen lock disabled.");
+        });
+        dialog.show();
+    }
+
+    private void enableRemoteLock(){
+        String route=TabletLockAdmin.currentRoute(p);
+        if(route.isEmpty()){message("Pair the tablet by QR first. The shared event code does not allow screen locking.");return;}
+        if(!TabletLockAdmin.secured(this)){message("Set a screen lock PIN, pattern, or password in Android Settings first.");return;}
+        if(TabletLockAdmin.active(this)){
+            p.edit().putString(TabletLockAdmin.OPT_IN,route).apply();
+            message("Remote screen lock enabled.");
+            return;
+        }
+        pendingLockConsent=LockProtocol.consentFingerprint(route);
+        Intent consent=new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+            .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN,TabletLockAdmin.component(this))
+            .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,"Allow only screen locking from an authenticated QR-paired dashboard.");
+        try{startActivityForResult(consent,LOCK_ADMIN);}
+        catch(RuntimeException e){pendingLockConsent="";message("Android device admin permission isn’t available on this tablet.");}
+    }
+
     private void openNotificationSettings(){
         Reporter.ensureChannel(getSystemService(NotificationManager.class));
         Intent appSettings=new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -390,6 +436,16 @@ public final class Main extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==LOCK_ADMIN){
+            String requested=pendingLockConsent;pendingLockConsent="";
+            String current=TabletLockAdmin.currentRoute(p);
+            if(result==RESULT_OK&&!requested.isEmpty()&&requested.equals(LockProtocol.consentFingerprint(current))&&
+                TabletLockAdmin.active(this)&&TabletLockAdmin.secured(this)){
+                p.edit().putString(TabletLockAdmin.OPT_IN,current).apply();
+                message("Remote screen lock enabled.");
+            }
+            return;
+        }
         if(request!=SCAN||data==null||!dash.isChecked())return;
         if(result!=RESULT_OK){
             String error=data.getStringExtra(PairScanner.ERROR);
@@ -513,7 +569,12 @@ public final class Main extends Activity {
                     if(resolve!=this)return;resolve=null;
                     if(marker==epoch&&peer.present){
                         if(i==null||i.getHost()==null)peer.resolveAfter=SystemClock.elapsedRealtime()+10000;
-                        else{peer.address=i.getHost();peer.port=i.getPort();poll(peer);}
+                        else{
+                            peer.address=i.getHost();peer.port=i.getPort();
+                            byte[] lock=i.getAttributes().get(LockProtocol.TXT);
+                            peer.lockCapable=lock!=null&&lock.length==1&&lock[0]=='1';
+                            poll(peer);
+                        }
                     }
                     nextResolve();
                 });}
@@ -580,6 +641,54 @@ public final class Main extends Activity {
             });
         });
     }
+    private boolean canLock(Peer peer){
+        long now=SystemClock.elapsedRealtime();
+        if(!watch||!visible||!Selection.picked(selection,peer.slot)||!routes.hasQr(peer.slot)||
+            peer.data==null||!peer.lockCapable||peer.lockSending||!peer.present||peer.address==null||
+            peers.get(peer.info.getServiceName())!=peer||!ReadingAge.fresh(now,peer.seen))return false;
+        for(Peer other:peers.values())
+            if(other!=peer&&other.slot==peer.slot&&other.data!=null&&ReadingAge.fresh(now,other.seen))return false;
+        return true;
+    }
+
+    private void confirmLock(Peer peer){
+        if(!canLock(peer)){message("Tablet #"+peer.slot+" is not ready for a lock request.");return;}
+        new AlertDialog.Builder(this).setTitle("Lock tablet #"+peer.slot+"?")
+            .setMessage("Lock the screen on "+peer.data.label+" now? Someone at the tablet will need to unlock it.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Lock",(d,w)->requestLock(peer)).show();
+    }
+
+    private void requestLock(Peer peer){
+        if(!canLock(peer)){message("Tablet #"+peer.slot+" is no longer reachable for locking.");return;}
+        final int marker=epoch,port=peer.port;
+        final InetAddress address=peer.address;
+        final String token=routes.token(peer.slot);
+        final long deadline=SystemClock.elapsedRealtime()+2500;
+        peer.lockSending=true;show();
+        io.execute(()->{
+            int status=-1;
+            try{
+                // Do not retry a lock if delivery is uncertain, or run a delayed queue entry.
+                if(SystemClock.elapsedRealtime()<=deadline)
+                    status=LockProtocol.request(address,port,token,peer.slot);
+            }catch(Exception ignored){}
+            final int result=status;
+            ui.post(()->{
+                peer.lockSending=false;
+                if(marker!=epoch||!visible||!watch)return;
+                String tablet="Tablet #"+peer.slot;
+                switch(result){
+                    case LockProtocol.ACCEPTED: message(tablet+" accepted the lock request.");break;
+                    case LockProtocol.OPT_IN: message("Enable Remote screen lock on tablet #"+peer.slot+" first.");break;
+                    case LockProtocol.NO_CREDENTIAL: message(tablet+" needs a screen lock PIN, pattern, or password.");break;
+                    case LockProtocol.UNAVAILABLE: message(tablet+" couldn’t lock the screen.");break;
+                    default: message(tablet+" didn’t confirm the lock request. Check the tablet before trying again.");
+                }
+                show();
+            });
+        });
+    }
+
     private void requestAwake(Peer peer,int copies,boolean on){
         if(!watch||copies!=1||peer.address==null||!peer.present||
             !ReadingAge.fresh(SystemClock.elapsedRealtime(),peer.seen)||peer.awakeSending)return;
@@ -870,9 +979,20 @@ public final class Main extends Activity {
             header.addView(name,new LinearLayout.LayoutParams(0,-2,1));
             TextView level=text(peer==null?"—":peer.data.level+"%",24);
             level.setTypeface(null,Typeface.BOLD);
-            level.setTextColor(peer!=null&&copies[i]==1&&peer.data.level<=20&&!peer.data.plugged?0xff9b3416:
-                copies[i]==1?ACCENT:SUBTLE);
+            level.setTextColor(peer!=null&&copies[i]==1?BatteryLevelColor.forPercent(peer.data.level):SUBTLE);
             level.setPadding(dp(8),0,0,0);header.addView(level);
+            if(peer!=null&&routes.hasQr(i)&&peer.lockCapable){
+                Button actions=new Button(this,null,android.R.attr.borderlessButtonStyle);
+                actions.setText("⋮");actions.setTextSize(20);actions.setPadding(0,0,0,0);
+                actions.setContentDescription("Actions for tablet "+i);
+                actions.setEnabled(canLock(peer));
+                actions.setOnClickListener(v->{
+                    PopupMenu menu=new PopupMenu(this,actions,Gravity.END);
+                    menu.getMenu().add("Lock screen").setOnMenuItemClickListener(option->{confirmLock(peer);return true;});
+                    menu.show();
+                });
+                header.addView(actions,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            }
             TextView detail=text("Not seen",14);detail.setTextColor(SUBTLE);
             detail.setPadding(dp(14),0,dp(14),dp(8));
             if(peer!=null){

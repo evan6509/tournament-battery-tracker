@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 qr_jar="$(bash scripts/qr-dependency.sh)"
 mkdir -p test-classes
-javac -cp "$qr_jar" -d test-classes src/com/evan/batterydirect/{Protocol,Selection,ReleaseRules,Pairing,PairQr,ReadingAge,AwakeProtocol,ScreenHoldPolicy,DashboardAwakePolicy,BatteryHistory}.java \
-    ProtocolTest.java SelectionTest.java ReleaseRulesTest.java PairingTest.java ReadingAgeTest.java AwakeProtocolTest.java ScreenHoldPolicyTest.java DashboardAwakePolicyTest.java BatteryHistoryTest.java
-for test in ProtocolTest SelectionTest ReleaseRulesTest PairingTest ReadingAgeTest AwakeProtocolTest ScreenHoldPolicyTest DashboardAwakePolicyTest BatteryHistoryTest; do
+javac -cp "$qr_jar" -d test-classes src/com/evan/batterydirect/{Protocol,Selection,ReleaseRules,Pairing,PairQr,ReadingAge,AwakeProtocol,ScreenHoldPolicy,DashboardAwakePolicy,BatteryHistory,BatteryLevelColor,LockProtocol}.java \
+    ProtocolTest.java SelectionTest.java ReleaseRulesTest.java PairingTest.java ReadingAgeTest.java AwakeProtocolTest.java ScreenHoldPolicyTest.java DashboardAwakePolicyTest.java BatteryHistoryTest.java BatteryLevelColorTest.java LockProtocolTest.java
+for test in ProtocolTest SelectionTest ReleaseRulesTest PairingTest ReadingAgeTest AwakeProtocolTest ScreenHoldPolicyTest DashboardAwakePolicyTest BatteryHistoryTest BatteryLevelColorTest LockProtocolTest; do
     java -cp "test-classes:$qr_jar" "com.evan.batterydirect.$test"
 done

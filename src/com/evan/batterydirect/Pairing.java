@@ -40,6 +40,7 @@ final class Pairing {
         }
 
         String token(int slot) { return tokens[slot] == null ? manual : tokens[slot]; }
+        boolean hasQr(int slot) { return tokens[slot]!=null; }
 
         int slotOf(String serviceName) {
             for (int slot = 1; slot <= 16; slot++)
