@@ -24,9 +24,17 @@ jobs:
       - run: ./test.sh
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - run: ./scripts/android-sdk.sh
-      - run: |
-          mkdir -p check-classes
-          javac --release 8 -classpath "$ANDROID_JAR:$(bash scripts/qr-dependency.sh)" -d check-classes $(find src -name '*.java' | sort)
+      - name: Build APK with a throwaway signing key
+        run: |
+          set -euo pipefail
+          umask 077
+          export SIGNING_KEYSTORE="$RUNNER_TEMP/tournament-ci.p12"
+          trap 'rm -f "$SIGNING_KEYSTORE"' EXIT
+          keytool -genkeypair -keystore "$SIGNING_KEYSTORE" -storetype PKCS12 \
+            -storepass android -keypass android -alias tournament -keyalg RSA -keysize 2048 \
+            -validity 1 -dname "CN=Throwaway CI Key"
+          rm -rf build
+          printf '%s\n' android | ./build.sh
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: test
