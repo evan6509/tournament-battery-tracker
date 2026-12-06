@@ -5,7 +5,7 @@ Install the same Android APK on your Android phone and up to 16 tournament table
 1. Connect the phone and tablets to the same Wi-Fi with device-to-device traffic and multicast discovery enabled. Internet is not required.
 2. On each tablet, choose **Tablet**, set a unique number from 1 to 16 and an optional label, then tap the **QR icon** at the top right to show its pairing code. This starts reporting. On the phone, choose **Dashboard** and use the top-right **QR icon** to scan the tablet’s screen. Only the phone needs a camera. After scanning, close the QR on the tablet and return to your scoring app.
 3. Repeat for the remaining tablets. The dashboard stores each pairing, automatically starts discovery when opened, and polls while visible. Use the top-left **Menu → Manage pairings** and the tablet’s **Forget** button to remove a pairing. Scanning a different tablet for an occupied slot asks before replacing it.
-4. If tablet reporting has stopped (for example, after a reboot or app update), reopen the app in Tablet mode and tap **Start reporting**. The phone dashboard reconnects when opened and doesn’t have a Start or Stop button. To stop the tablet service intentionally, use **Menu → Stop reporting**. You don't need to scan again. If you change a tablet’s slot, show and scan its QR again.
+4. If tablet reporting has stopped (for example, after a reboot or app update), reopen the app in Tablet mode and tap **Start reporting**. The phone dashboard reconnects when opened without a Start button. There is no Stop control in the app. You don't need to scan again. If you change a tablet’s slot, show and scan its QR again.
 
 ### Manual setup and picking tablets
 

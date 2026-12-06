@@ -225,10 +225,6 @@ public final class Main extends Activity {
         if(tab.isChecked()){
             menu.getMenu().add("Enter event code").setOnMenuItemClickListener(i->{editEventCode(true);return true;});
             menu.getMenu().add("Notification settings").setOnMenuItemClickListener(i->{openNotificationSettings();return true;});
-            if(!Reporter.status.equals("Not reporting"))
-                menu.getMenu().add("Stop reporting").setOnMenuItemClickListener(i->{
-                    stopService(new Intent(this,Reporter.class));status.setText("Stopping reporting…");return true;
-                });
         }else{
             menu.getMenu().add("Choose tablets").setOnMenuItemClickListener(i->{chooseTablets();return true;});
             menu.getMenu().add("Manage pairings").setOnMenuItemClickListener(i->{managePairings();return true;});
