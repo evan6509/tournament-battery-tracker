@@ -2,8 +2,8 @@ package com.evan.batterydirect;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.NotificationManager;
 import android.content.*;
-import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.drawable.BitmapDrawable;
@@ -34,7 +34,7 @@ public final class Main extends Activity {
     private CheckBox allowAwake;
     private TextView status;
     private LinearLayout root,rows;
-    private Button generate,picker,updateButton,scan,pairings,showQr;
+    private Button generate,picker,updateButton,scan,pairings,showQr,notificationSettings;
     private static final int SCAN = 20;
     private Pairing.Routes routes = new Pairing.Routes("", new String[17]);
     private boolean watch,visible;
@@ -99,6 +99,7 @@ public final class Main extends Activity {
         button(bar,"Stop",()->{stopWatch();stopService(new Intent(this,Reporter.class));status.setText("Stopped");});
         LinearLayout selectBar=new LinearLayout(this);root.addView(selectBar);
         picker=button(selectBar,"Choose tablets",this::chooseTablets);
+        notificationSettings=button(selectBar,"Notification settings",this::openNotificationSettings);
         updateButton=button(selectBar,"Check for updates",this::checkUpdates);
         LinearLayout qrBar=new LinearLayout(this);root.addView(qrBar);
         scan=button(qrBar,"Scan tablet QR",()->startActivityForResult(new Intent(this,PairScanner.class),SCAN));
@@ -106,7 +107,7 @@ public final class Main extends Activity {
         showQr=button(qrBar,"Show pairing QR",this::showPairing);
         status=text("",15);status.setPadding(0,dp(12),0,dp(8));root.addView(status);
         rows=new LinearLayout(this);rows.setOrientation(1);root.addView(rows);
-        role.setOnCheckedChangeListener((g,id)->{boolean t=id==tab.getId();if(t)stopWatch();slot.setVisibility(t?0:8);label.setVisibility(t?0:8);allowAwake.setVisibility(t?0:8);generate.setVisibility(t?8:0);picker.setVisibility(t?8:0);scan.setVisibility(t?8:0);pairings.setVisibility(t?8:0);showQr.setVisibility(t?0:8);rows.setVisibility(t?8:0);status.setText(t?Reporter.displayStatus():"Scan a tablet QR, or use an event code.");});
+        role.setOnCheckedChangeListener((g,id)->{boolean t=id==tab.getId();if(t)stopWatch();slot.setVisibility(t?0:8);label.setVisibility(t?0:8);allowAwake.setVisibility(t?0:8);generate.setVisibility(t?8:0);picker.setVisibility(t?8:0);notificationSettings.setVisibility(t?0:8);scan.setVisibility(t?8:0);pairings.setVisibility(t?8:0);showQr.setVisibility(t?0:8);rows.setVisibility(t?8:0);status.setText(t?Reporter.displayStatus():"Scan a tablet QR, or use an event code.");});
         role.check(p.getBoolean("tablet",false)?tab.getId():dash.getId());
     }
     void start(){
@@ -139,9 +140,25 @@ public final class Main extends Activity {
         if(!qr)settings.putString("key",k);
         settings.apply();
         startForegroundService(new Intent(this,Reporter.class));
-        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
-            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},1);
         status.setText("Starting monitoring…");
+    }
+    private void openNotificationSettings(){
+        Reporter.ensureChannel(getSystemService(NotificationManager.class));
+        Intent appSettings=new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName());
+        // On Android 13+ the app-level switch controls notification permission.
+        // Older versions can expose a blocking switch on the monitoring category.
+        Intent preferred=Build.VERSION.SDK_INT>=33?appSettings:
+            new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())
+                .putExtra(Settings.EXTRA_CHANNEL_ID,Reporter.CHANNEL);
+        try{startActivity(preferred);}
+        catch(ActivityNotFoundException | SecurityException e){
+            try{startActivity(appSettings);}
+            catch(ActivityNotFoundException | SecurityException fallback){
+                message("Open Android Settings → Apps → Tournament Battery Direct → Notifications.");
+            }
+        }
     }
     private void showPairing(){
         int i=tabletSlot();

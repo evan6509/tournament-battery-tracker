@@ -32,8 +32,13 @@ public final class Reporter extends Service {
         return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Tournament Battery Direct")
             .setContentText(status).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build();
     }
+    static void ensureChannel(NotificationManager manager){
+        NotificationChannel channel=new NotificationChannel(CHANNEL,"Tablet monitoring",NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription("Shows when battery reporting is running in the background.");
+        manager.createNotificationChannel(channel);
+    }
     @Override public int onStartCommand(Intent i,int f,int id){
-        getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Tablet monitoring",NotificationManager.IMPORTANCE_LOW));
+        ensureChannel(getSystemService(NotificationManager.class));
         status="Starting tablet monitoring"; startForeground(42,note());
         reset();history.clear();reading=null;
         SharedPreferences p=getSharedPreferences("setup",MODE_PRIVATE);

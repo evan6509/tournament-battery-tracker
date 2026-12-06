@@ -21,6 +21,10 @@ On an updated tablet, pair by QR and check **Allow Stay awake from the paired ph
 
 The tablet’s reporting service can hold the display on, possibly dimmed, while VEX TM Mobile or another app is in front. The dashboard phone may close after the tablet confirms. This does not wake a sleeping tablet, unlock it, or change system settings. Pressing the tablet’s power button, turning the switch off, unchecking the local permission, stopping tablet reporting, or reaching the four-hour safety limit releases the hold. The hold is not restored on restart. Test with the scoring app and original screen timeout before relying on it across the fleet; leaving displays on drains batteries faster.
 
+### Hide the tablet monitoring notification
+
+On a tablet, tap **Notification settings** and turn off notifications for Tournament Battery Direct (Android 13+) or the **Tablet monitoring** category if available on older Android versions. You can also find these controls in Android Settings → Apps → Tournament Battery Direct → Notifications. The app does not prompt to enable notifications when reporting starts. Android still requires the service to supply a notification; turning off its visibility in Android settings is separate from stopping the service. On Android 13 and newer, Android can still list it under **Active apps**. Do not tap **Stop** there if you want monitoring and Stay awake to continue.
+
 ## Before tournament day
 
 Install on your phone and one tablet first. Confirm it appears, test plugging/unplugging power, try running your scoring app in front, and repeat with the tablet's screen locked. Disconnect and reconnect the tablet to verify stale and recovery behavior. Android sleep policies and Wi-Fi settings can affect reachability; test tablet models you will actually use. If discovery fails, verify they are on the same VLAN and the AP doesn't isolate its clients. Separate VLANs are not supported by this no-setup edition unless the network is explicitly configured to pass discovery and allow peer connections.
