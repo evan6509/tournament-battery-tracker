@@ -42,7 +42,7 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
                 return in;
             });
         hint = new TextView(this);
-        hint.setText("Point your phone at the tablet’s pairing QR code.");
+        hint.setText("Scan a tablet pairing QR or another phone’s dashboard setup QR.");
         hint.setGravity(Gravity.CENTER);
         int pad = Math.round(16 * getResources().getDisplayMetrics().density);
         hint.setPadding(pad, pad, pad, pad);
@@ -118,12 +118,12 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
                     String payload = PairQr.read(frame, width, height);
                     runOnUiThread(() -> {
                         if (camera != from || finished || isFinishing()) return;
-                        if (Pairing.decode(payload) != null) {
+                        if (Pairing.decode(payload) != null || DashboardSetup.decode(payload) != null) {
                             finished = true;
                             setResult(RESULT_OK, new Intent().putExtra(RESULT, payload));
                             finish();
                         } else {
-                            if (payload != null) hint.setText("That isn’t a tablet pairing code. Use Show pairing QR on the tablet.");
+                            if (payload != null) hint.setText("That isn’t a tablet pairing or dashboard setup QR code.");
                             nextFrame(from, width, height);
                         }
                     });

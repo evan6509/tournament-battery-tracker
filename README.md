@@ -15,6 +15,12 @@ The dashboard shows battery percentage, external power, stale readings, and rece
 
 QR codes contain a private, random key for that tablet, not a URL, Wi-Fi password or IP address. Keep the codes private. Camera frames are decoded on the phone, without saving photos or sending them anywhere. Battery replies are encrypted and authenticated with the paired tablet’s key (or the shared event key in manual mode).
 
+### Use two dashboard phones
+
+On the first phone, open **Dashboard → Menu → Add a second dashboard**. On the second phone, open **Dashboard** and use the top-right QR icon to scan the first phone’s setup code, then confirm. Both dashboards can monitor the same tablets simultaneously on the same reachable LAN. No tablet needs to be re-paired. If you only use an event code, entering that same code on both dashboards also works.
+
+The QR copies the first phone’s pairings, event code (if configured), and selected slots. Importing on an already configured phone replaces its setup only after confirmation; it does not affect the first phone or the tablets. Changes to pairings or selected slots after copying are independent. Battery history and tablet nicknames are local to each phone. Keep the setup code private: it gives the second dashboard the same access as the first, including shared Stay awake controls where authorized. Either trusted dashboard can change that tablet-side setting; both see its state on their next poll.
+
 ### Keep a scoring tablet’s screen awake
 
 While tablet reporting runs, the app keeps an already awake, unlocked screen on (possibly dimmed) by default **only on battery**. Plugging in USB or another power source releases the app’s hold, even at 100% or if charging is paused. Enable Android’s Developer options → **Stay awake** for plugged-in operation. The app does not change that system setting. Unplugging resumes the hold if the tablet is awake and unlocked, including while VEX TM Mobile is in front.
