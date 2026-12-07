@@ -22,6 +22,11 @@ public final class BatteryHistoryTest {
             "adjacent readings use a solid line");
         check(BatteryHistory.segmentBetween(points.get(2),points.get(3))==BatteryHistory.Segment.DASHED,
             "connect longer gaps while distinguishing missing readings");
+        check(BatteryHistory.nearestForScrub(points,t+m)==points.get(1),"scrub to exact observation");
+        check(BatteryHistory.nearestForScrub(points,t+m/2)==points.get(0),"snap ties to earlier reading");
+        check(BatteryHistory.nearestForScrub(points,t+5*m)==null,"no made-up battery readings inside a gap");
+        check(BatteryHistory.nearestForScrub(points,t+20*m)==null,"no extrapolation after final observation");
+        check(BatteryHistory.nearestForScrub(java.util.Collections.emptyList(),t)==null,"no history");
         BatteryHistory.Point first=points.get(0);
         check(BatteryHistory.segmentBetween(first,new BatteryHistory.Point(t+3*m,80))==BatteryHistory.Segment.SOLID,
             "three-minute boundary is solid even at unchanged percentage");
