@@ -40,6 +40,19 @@ final class BatteryHistory {
         return b.time-a.time<=GAP?Segment.SOLID:Segment.DASHED;
     }
 
+    /** Snap only to a real observation within half the maximum continuous gap. */
+    static Point nearestForScrub(List<Point> points,long time){
+        int low=0,high=points.size();
+        while(low<high){
+            int mid=(low+high)>>>1;
+            if(points.get(mid).time<time)low=mid+1;else high=mid;
+        }
+        Point before=low>0?points.get(low-1):null;
+        Point after=low<points.size()?points.get(low):null;
+        Point point=after==null||(before!=null&&time-before.time<=after.time-time)?before:after;
+        return point!=null&&Math.abs(point.time-time)<=GAP/2?point:null;
+    }
+
     boolean record(String scope,String device,int slot,String label,long time,int percent){
         if(slot<1||slot>16||percent<0||percent>100||time<0)return false;
         prune(time);

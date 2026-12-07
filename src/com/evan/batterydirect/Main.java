@@ -18,6 +18,7 @@ import android.os.*;
 import android.net.Uri;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.InputFilter;
 import android.view.*;
 import android.widget.*;
 import java.net.*;
@@ -36,7 +37,7 @@ public final class Main extends Activity {
     private NsdManager.ResolveListener resolve;
     private final TreeMap<String,Peer> peers=new TreeMap<>();
     private RadioButton dash,tab;
-    private EditText slot,label;
+    private EditText slot;
     private CheckBox autoAwake,allowAwake,allowEventAwake;
     private TextView status;
     private static final int SURFACE=0xfff3f6fb, INK=0xff14243a, SUBTLE=0xff40556a, ACCENT=0xff126a73;
@@ -48,6 +49,7 @@ public final class Main extends Activity {
     private boolean showingHistory,historyDirty,historyScheduled;
     private int historyRange=1;
     private long nextHistoryRefreshAt;
+    private final List<BatteryPlot> historyPlots=new ArrayList<>();
     private android.window.OnBackInvokedCallback historyBack;
     private Button reportButton;
     private boolean updateBusy;
@@ -81,6 +83,7 @@ public final class Main extends Activity {
         boolean busy, present=true;
         long seen,resolveAfter;
         Protocol.Reading data;
+        final BatteryRuntime runtime=new BatteryRuntime();
         int awakeState=AwakeProtocol.UNSUPPORTED, pendingAwake=AwakeProtocol.QUERY;
         boolean legacy,awakeSending;
         Peer(NsdServiceInfo i,int s){info=i;slot=s;}
@@ -155,7 +158,6 @@ public final class Main extends Activity {
         dash=new RadioButton(this);dash.setId(View.generateViewId());dash.setText("Dashboard");role.addView(dash);
         tab=new RadioButton(this);tab.setId(View.generateViewId());tab.setText("Tablet");role.addView(tab);
         slot=field("Tablet number (1–16)",String.valueOf(p.getInt("slot",1)),InputType.TYPE_CLASS_NUMBER,2);
-        label=field("Optional label (e.g. Skills 2)",p.getString("label",""),InputType.TYPE_CLASS_TEXT,48);
         autoAwake=new CheckBox(this);
         autoAwake.setText("Keep screen awake on battery while reporting");
         autoAwake.setChecked(p.getBoolean(Reporter.AUTO_AWAKE,true));
@@ -205,7 +207,7 @@ public final class Main extends Activity {
 
     private void applyRole(boolean tablet){
         p.edit().putBoolean("tablet",tablet).apply();
-        for(View view:new View[]{slot,label,autoAwake,allowAwake,allowEventAwake,tabletControls})
+        for(View view:new View[]{slot,autoAwake,allowAwake,allowEventAwake,tabletControls})
             view.setVisibility(tablet?View.VISIBLE:View.GONE);
         for(View view:new View[]{rows,historyBar})view.setVisibility(tablet?View.GONE:View.VISIBLE);
         String qrLabel=tablet?"Show pairing QR":"Scan tablet QR";
@@ -227,6 +229,7 @@ public final class Main extends Activity {
             menu.getMenu().add("Notification settings").setOnMenuItemClickListener(i->{openNotificationSettings();return true;});
         }else{
             menu.getMenu().add("Choose tablets").setOnMenuItemClickListener(i->{chooseTablets();return true;});
+            menu.getMenu().add("Rename tablets").setOnMenuItemClickListener(i->{chooseTabletToRename();return true;});
             menu.getMenu().add("Manage pairings").setOnMenuItemClickListener(i->{managePairings();return true;});
             menu.getMenu().add("Event code").setOnMenuItemClickListener(i->{editEventCode(false);return true;});
         }
@@ -291,10 +294,8 @@ public final class Main extends Activity {
         return i;
     }
     private void startTablet(int i, boolean qr, String k){
-        String l=label.getText().toString().trim();
-        if(l.isEmpty())l="Tablet "+i;
         SharedPreferences.Editor settings=p.edit().putBoolean("tablet",true).putBoolean("qr_reporter",qr)
-            .putInt("slot",i).putString("label",l);
+            .putInt("slot",i);
         if(!qr)settings.putString("key",k);
         settings.apply();
         startForegroundService(new Intent(this,Reporter.class));
@@ -341,8 +342,6 @@ public final class Main extends Activity {
         boolean restart=!p.getBoolean("qr_reporter",false)||p.getInt("slot",0)!=i||
             Reporter.status.equals("Not reporting")||Reporter.status.startsWith("Discovery failed")||
             Reporter.status.startsWith("Could not start");
-        String l=label.getText().toString().trim();
-        if(!p.getString("label","").equals(l.isEmpty()?"Tablet "+i:l))restart=true;
         if(restart)startTablet(i,true,"");
         LinearLayout content=new LinearLayout(this);
         content.setOrientation(1);
@@ -429,6 +428,45 @@ public final class Main extends Activity {
         startDashboard(k);
         message("Tablet #"+pair.slot+" paired. Waiting for its battery reading.");
     }
+    private String tabletName(String event,int slot,String reported){
+        String[] tokens=savedPairings();
+        return TabletNames.display(slot,reported,p.getString(TabletNames.key(event,tokens[slot],slot),""));
+    }
+    private void chooseTabletToRename(){
+        String event=watch?code:dashboardCode();
+        String[] tokens=savedPairings();
+        int eligible=Protocol.valid(event)?Selection.ALL:pairingMask(tokens);
+        if(eligible==0){message("Pair a tablet before renaming it.");return;}
+        int mask=watch?selection:p.getInt(selectionKey(event),eligible)&eligible;
+        if(mask==0){message("Choose a tablet to monitor first.");return;}
+        String[] names=new String[Integer.bitCount(mask)];
+        int[] slots=new int[names.length];
+        for(int i=1,j=0;i<=16;i++)if(Selection.picked(mask,i)){
+            slots[j]=i;names[j++]="#"+i+"  "+tabletName(event,i,p.getString(selectionKey(event)+"_label_"+i,""));
+        }
+        new AlertDialog.Builder(this).setTitle("Rename tablets").setItems(names,(d,n)->renameTablet(event,slots[n]))
+            .setNegativeButton("Cancel",null).show();
+    }
+    private void renameTablet(String event,int tablet){
+        String key=TabletNames.key(event,savedPairings()[tablet],tablet);
+        LinearLayout content=new LinearLayout(this);content.setOrientation(1);
+        content.setPadding(dp(24),dp(8),dp(24),0);
+        EditText input=new EditText(this);input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(48)});
+        input.setHint(TabletNames.display(tablet,"",""));input.setText(p.getString(key,""));
+        content.addView(input);
+        new AlertDialog.Builder(this).setTitle("Rename tablet #"+tablet)
+            .setMessage("This name is saved on this dashboard.")
+            .setView(content).setNegativeButton("Cancel",null)
+            .setNeutralButton("Use default",(d,w)->saveTabletName(key,""))
+            .setPositiveButton("Save",(d,w)->saveTabletName(key,input.getText().toString().trim())).show();
+    }
+    private void saveTabletName(String key,String name){
+        SharedPreferences.Editor edit=p.edit();
+        if(name.isEmpty())edit.remove(key);else edit.putString(key,name);
+        edit.apply();show();
+    }
     private void managePairings(){
         String[] tokens=savedPairings();
         String current=watch?code:dashboardCode();
@@ -447,7 +485,7 @@ public final class Main extends Activity {
             final int tablet=i;
             LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(dp(56));list.addView(row);
-            String name=p.getString(scope+"_label_"+tablet,"Tablet "+tablet);
+            String name=tabletName(current,tablet,p.getString(scope+"_label_"+tablet,""));
             TextView nameView=text("#"+tablet+"  "+name,16);
             row.addView(nameView,new LinearLayout.LayoutParams(0,-2,1));
             Button forget=new Button(this);
@@ -460,6 +498,7 @@ public final class Main extends Activity {
                 .setNegativeButton("Cancel",null).setPositiveButton("Forget",(d,w)->{
                     int qrMask=p.getInt("qr_selection",pairingMask(tokens));
                     p.edit().remove("qr_slot_"+tablet).remove(scope+"_label_"+tablet)
+                        .remove(TabletNames.key(current,tokens[tablet],tablet))
                         .putInt("qr_selection",qrMask&~Selection.bit(tablet)).apply();
                     startDashboard(current);
                     dialog.dismiss();
@@ -553,6 +592,7 @@ public final class Main extends Activity {
                 if(result!=null && peer.present && result.reading.slot==peer.slot){
                     peer.data=result.reading;peer.seen=receivedAt;peer.awakeState=result.state;
                     peer.legacy=result.state==AwakeProtocol.UNSUPPORTED;
+                    peer.runtime.record(receivedAt,peer.data.level,peer.data.plugged);
                     long wallTime=System.currentTimeMillis();
                     if(batteryHistory.record(selectionKey(code),peer.info.getServiceName(),peer.slot,
                         peer.data.label,wallTime,peer.data.level)){
@@ -665,8 +705,16 @@ public final class Main extends Activity {
 
     private final Runnable historyFlush=()->{
         historyScheduled=false;saveHistory();
-        if(showingHistory)renderHistory();
+        if(showingHistory)refreshHistoryWhenIdle();
     };
+
+    private void refreshHistoryWhenIdle(){
+        for(BatteryPlot plot:historyPlots)if(plot.isScrubbing()){
+            nextHistoryRefreshAt=SystemClock.elapsedRealtime()+1_000;
+            return;
+        }
+        renderHistory();
+    }
 
     private void renderHistory(){
         nextHistoryRefreshAt=SystemClock.elapsedRealtime()+30_000;
@@ -675,7 +723,7 @@ public final class Main extends Activity {
         String scope=selectionKey(historyCode);
         int eligible=Protocol.valid(historyCode)?Selection.ALL:pairingMask(savedPairings());
         int mask=watch?selection:p.getInt(scope,eligible)&eligible;
-        historyRows.removeAllViews();
+        historyRows.removeAllViews();historyPlots.clear();
         java.text.DateFormat clock=android.text.format.DateFormat.getTimeFormat(this);
         List<BatteryHistory.Series> all=batteryHistory.series(scope,mask,end);
         int[] copies=new int[17];for(BatteryHistory.Series series:all)copies[series.slot]++;
@@ -687,13 +735,19 @@ public final class Main extends Activity {
             card.setBackground(surface(Color.WHITE,0xffd9e3eb,14));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
             lp.topMargin=dp(10);historyRows.addView(card,lp);
-            String title=(series.label.isEmpty()?"Tablet "+series.slot:series.label+"  ·  #"+series.slot);
+            String token=savedPairings()[series.slot];
+            boolean currentToken=token!=null&&series.device.startsWith(Protocol.group(token));
+            boolean manual=Protocol.valid(historyCode)&&series.device.startsWith(Protocol.group(historyCode));
+            String override=currentToken||manual?p.getString(TabletNames.key(historyCode,currentToken?token:null,series.slot),""):"";
+            String title=TabletNames.withSlot(series.slot,TabletNames.display(series.slot,series.label,override));
             if(copies[series.slot]>1)title+="  ·  …"+series.device.substring(Math.max(0,series.device.length()-4));
             card.addView(heading(title,17));
             BatteryHistory.Point last=points.get(points.size()-1);
             TextView reading=text(last.percent+"% last recorded at "+clock.format(new Date(last.time)),14);
             reading.setTextColor(SUBTLE);card.addView(reading);
-            card.addView(new BatteryPlot(this,points,start,end),new LinearLayout.LayoutParams(-1,dp(148)));
+            BatteryPlot plot=new BatteryPlot(this,points,start,end,reading);
+            historyPlots.add(plot);
+            card.addView(plot,new LinearLayout.LayoutParams(-1,dp(148)));
         }
         if(historyRows.getChildCount()==0){
             TextView empty=text(mask==0?"No tablets selected. Choose tablets on the dashboard first.":
@@ -701,7 +755,7 @@ public final class Main extends Activity {
             empty.setPadding(dp(14),dp(14),dp(14),dp(14));
             empty.setBackground(surface(Color.WHITE,0xffd9e3eb,14));historyRows.addView(empty);
         }else{
-            TextView footer=text("Stored on this phone. Dashed lines mark gaps in readings.",13);
+            TextView footer=text("Drag across a graph to see recorded readings. Dashed lines mark gaps.",13);
             footer.setTextColor(SUBTLE);footer.setPadding(0,dp(12),0,0);historyRows.addView(footer);
         }
     }
@@ -715,7 +769,7 @@ public final class Main extends Activity {
         if(tab.isChecked())showReporterStatus();
         else if(showingHistory){
             // Advance the time window even in an outage, without waiting for a reading.
-            if(SystemClock.elapsedRealtime()>=nextHistoryRefreshAt)renderHistory();
+            if(SystemClock.elapsedRealtime()>=nextHistoryRefreshAt)refreshHistoryWhenIdle();
         }else if(watch){
             long now=SystemClock.elapsedRealtime();
             if(now>=nextStaleAt)show();
@@ -811,7 +865,7 @@ public final class Main extends Activity {
         String[] names=new String[options.length];boolean[] checked=new boolean[options.length];
         for(int j=0;j<options.length;j++){
             int i=options[j];
-            String label=p.getString(store+"_label_"+i,"Tablet "+i);
+            String label=tabletName(k,i,p.getString(store+"_label_"+i,""));
             boolean discovered=false;
             if(k.equals(code))for(Peer peer:peers.values())if(peer.slot==i&&peer.present){discovered=true;break;}
             names[j]="#"+i+"  "+label+(discovered?"  •  Discovered":"");
@@ -829,7 +883,7 @@ public final class Main extends Activity {
                 if(active.equals(code)&&watch){
                     int changed=selection^draft[0];selection=draft[0];
                     for(Peer peer:peers.values())if(Selection.picked(changed,peer.slot)){
-                        peer.data=null;peer.seen=0;peer.resolveAfter=0;
+                        peer.data=null;peer.seen=0;peer.resolveAfter=0;peer.runtime.reset();
                     }
                     nextResolve();for(Peer peer:peers.values())poll(peer);show();
                 }else startDashboard(active);
@@ -863,7 +917,8 @@ public final class Main extends Activity {
         rows.removeAllViews();
         for(int i:slots){
             Peer peer=selected[i];
-            String title=peer==null?"Tablet "+i:peer.data.label+"  •  #"+i;
+            String reported=peer==null?p.getString(selectionKey(code)+"_label_"+i,""):peer.data.label;
+            String title=TabletNames.withSlot(i,tabletName(code,i,reported));
             LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
             header.setPadding(dp(14),dp(6),dp(14),0);
             TextView name=heading(title,17);
@@ -877,7 +932,12 @@ public final class Main extends Activity {
             if(peer!=null){
                 Protocol.Reading d=peer.data;
                 String prefix=(copies[i]>1?"DUPLICATE SLOT • ":copies[i]==0?"STALE • ":"")+(d.plugged?"Plugged in":"On battery")+" • ";
-                String suffix=d.delta==101?"":" • "+(d.delta>0?"+":"")+d.delta+" pts (recent)";
+                String change=peer.runtime.changeLabel(now,copies[i]==1);
+                String suffix=change.isEmpty()?"":"\n"+change;
+                String estimate=BatteryRuntime.label(peer.runtime.minutesLeft(now,copies[i]==1));
+                if(!estimate.isEmpty())suffix+="\n"+estimate;
+                if(copies[i]==1&&peer.present&&peer.address!=null)
+                    suffix+="\nIP: "+peer.address.getHostAddress();
                 AgeLabel age=new AgeLabel(detail,peer.seen,prefix,suffix);
                 ageLabels.add(age);age.update(now);
             }

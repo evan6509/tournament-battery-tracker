@@ -23,7 +23,11 @@ To pause it locally, uncheck **Keep screen awake on battery while reporting**. F
 
 ### View battery history
 
-On the dashboard, tap **Battery history** and select 1, 6, or 24 hours. Each selected tablet has its own battery percentage chart. The phone samples about once a minute while the dashboard or history page is open and monitoring; the phone keeps and displays its latest 24 hours of history. Solid lines link nearby readings; dashed lines mark longer gaps with no recorded readings. History begins after updating and is not reconstructed from earlier readings. Open the dashboard again to resume recording after leaving the app.
+Tablets get a name from their number, such as Tablet 1, with no name entry during setup. On the dashboard, open **Menu → Rename tablets** to set a local name without changing the tablet. Existing names reported by older tablets are still used unless you override them. Unambiguous, reachable tablets show their local IP address on the card.
+
+On the dashboard, tap **Battery history** and select 1, 6, or 24 hours. Each selected tablet has its own battery percentage chart. The phone samples about once a minute while the dashboard or history page is open and monitoring; the phone keeps and displays its latest 24 hours of history. Solid lines link nearby readings; dashed lines mark longer gaps with no recorded readings. Drag across a chart to see the time and percentage of a recorded point. Gaps display no reading. History begins after updating and is not reconstructed from earlier readings. Open the dashboard again to resume recording after leaving the app.
+
+Tablet cards show an estimated time left when recent discharge is steady. The estimate starts after at least 15 minutes and a drop of at least three percentage points, using up to an hour of readings collected in the current dashboard session. It hides while plugged in, stale, or reporting a duplicate slot. Charging, a rise in battery percentage, or a gap longer than three minutes starts a fresh trend. Estimates are approximate and change with usage. The dashboard’s points change is measured from the first on-battery reading after an observed unplug, or from the first reading if it starts monitoring partway through a discharge. A gap longer than three minutes resets that baseline because the dashboard may have missed a charge.
 
 ### Updating older tablets
 

@@ -6,6 +6,9 @@ import android.graphics.Paint;
 import android.text.format.DateFormat;
 import android.util.TypedValue;
 import android.view.View;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
+import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,14 +19,25 @@ final class BatteryPlot extends View {
     private final long start,end;
     private final float density,labelSize;
     private final String[] ticks=new String[3];
+    private final TextView reading;
+    private final String lastReading;
+    private final java.text.DateFormat clock;
+    private final int touchSlop;
+    private float plotLeft,plotRight,downX,downY;
+    private long cursorTime;
+    private BatteryHistory.Point cursorPoint;
+    private boolean touching,horizontal,active;
 
-    BatteryPlot(Context c,List<BatteryHistory.Point> samples,long start,long end){
+    BatteryPlot(Context c,List<BatteryHistory.Point> samples,long start,long end,TextView reading){
         super(c);
         points=new ArrayList<>(samples);
         this.start=start;this.end=end;
         density=getResources().getDisplayMetrics().density;
         labelSize=TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,11,getResources().getDisplayMetrics());
-        java.text.DateFormat clock=DateFormat.getTimeFormat(c);
+        this.reading=reading;lastReading=reading.getText().toString();
+        clock=DateFormat.getTimeFormat(c);
+        touchSlop=ViewConfiguration.get(c).getScaledTouchSlop();
+        setClickable(true);
         for(int i=0;i<3;i++)ticks[i]=clock.format(new java.util.Date(start+(end-start)*i/2));
         BatteryHistory.Point first=points.get(0),last=points.get(points.size()-1);
         int low=100,high=0;
@@ -39,6 +53,7 @@ final class BatteryPlot extends View {
         float left=paint.measureText("100%")+10*density,right=getWidth()-10*density;
         float top=labelSize,bottom=getHeight()-labelSize-13*density;
         if(right<=left||bottom<=top)return;
+        plotLeft=left;plotRight=right;
         float span=right-left,height=bottom-top;
         for(int percent=0;percent<=100;percent+=25){
             float y=bottom-height*percent/100f;
@@ -81,7 +96,61 @@ final class BatteryPlot extends View {
             previous=p;lastX=x;lastY=y;
         }
         if(previous!=null)canvas.drawCircle(lastX,lastY,3.3f*density,paint);
+        if(active){
+            float x=left+span*(cursorTime-start)/(end-start);
+            paint.setStrokeWidth(1.3f*density);paint.setColor(0xff40556a);
+            canvas.drawLine(x,top,x,bottom,paint);
+            if(cursorPoint!=null){
+                float y=bottom-height*cursorPoint.percent/100f;
+                paint.setColor(0xffffffff);canvas.drawCircle(x,y,6*density,paint);
+                paint.setColor(0xff126a73);canvas.drawCircle(x,y,4*density,paint);
+            }
+        }
     }
+    boolean isScrubbing(){return touching;}
+
+    private void moveCursor(float x){
+        float fraction=Math.max(0,Math.min(1,(x-plotLeft)/(plotRight-plotLeft)));
+        long requested=start+Math.round((end-start)*(double)fraction);
+        cursorPoint=BatteryHistory.nearestForScrub(points,requested);
+        cursorTime=cursorPoint==null?requested:cursorPoint.time;
+        String time=clock.format(new java.util.Date(cursorTime));
+        reading.setText(cursorPoint==null?"No reading at "+time:cursorPoint.percent+"% at "+time);
+        active=true;invalidate();
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent event){
+        if(plotRight<=plotLeft)return super.onTouchEvent(event);
+        float x=event.getX(),y=event.getY();
+        switch(event.getActionMasked()){
+            case MotionEvent.ACTION_DOWN:
+                touching=true;horizontal=false;downX=x;downY=y;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if(!touching)return false;
+                if(!horizontal){
+                    float dx=Math.abs(x-downX),dy=Math.abs(y-downY);
+                    if(dx<touchSlop||dx<=dy)return true;
+                    horizontal=true;
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                moveCursor(x);return true;
+            case MotionEvent.ACTION_UP:
+                touching=false;
+                if(!horizontal)performClick();
+                moveCursor(x);
+                getParent().requestDisallowInterceptTouchEvent(false);
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                touching=false;horizontal=false;active=false;
+                reading.setText(lastReading);invalidate();
+                return true;
+            default:return true;
+        }
+    }
+
+    @Override public boolean performClick(){super.performClick();return true;}
+
     private void drawGap(Canvas canvas,float x1,float y1,float x2,float y2){
         // Use ordinary line segments so dashes also draw on hardware canvases before API 28.
         float dx=x2-x1,dy=y2-y1,length=(float)Math.hypot(dx,dy);
