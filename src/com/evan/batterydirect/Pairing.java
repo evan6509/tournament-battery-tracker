@@ -26,6 +26,23 @@ final class Pairing {
         return new Pairing(Integer.parseInt(parts[0]), parts[1]);
     }
 
+    static final class TabletRoute {
+        final String key;
+        final boolean qr,control;
+
+        TabletRoute(String key,boolean qr,boolean control){this.key=key;this.qr=qr;this.control=control;}
+    }
+
+    /** The private QR can add a route without granting control to a shared event credential. */
+    static TabletRoute[] tabletRoutes(boolean qrOnly,String qrToken,String event,boolean eventOptIn){
+        boolean validQr=qrToken!=null&&Protocol.valid(qrToken);
+        if(qrOnly)return validQr?new TabletRoute[]{new TabletRoute(qrToken,true,true)}:new TabletRoute[0];
+        if(event==null||!Protocol.valid(event))return new TabletRoute[0];
+        TabletRoute manual=new TabletRoute(event,false,eventOptIn);
+        if(!validQr||event.equals(qrToken))return new TabletRoute[]{manual};
+        return new TabletRoute[]{manual,new TabletRoute(qrToken,true,true)};
+    }
+
     static final class Routes {
         private final String[] tokens;
         private final String[] groups = new String[17];

@@ -25,8 +25,8 @@ final class BatteryRuntime {
     String changeLabel(long now,boolean freshAndUnique){
         if(!usable(now,freshAndUnique))
             return "";
-        int change=level-baseline;
-        return (change>0?"+":"")+change+" pts "+(sawUnplug?"since unplugging":"since first reading");
+        String since=sawUnplug?" since unplugging":" since first reading";
+        return baseline==level?"No change"+since:baseline+"% → "+level+"%"+since;
     }
 
     void reset(){samples.clear();lastReport=-1;plugged=false;sawUnplug=false;}

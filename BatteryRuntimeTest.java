@@ -17,7 +17,7 @@ public final class BatteryRuntimeTest {
         BatteryRuntime runtime=steady();
         int remaining=runtime.minutesLeft(20*M,true);
         check(remaining>=136&&remaining<=142,"Steady drain should estimate about 140 minutes");
-        check(runtime.changeLabel(20*M,true).equals("-10 pts since first reading"),"Initial on-battery baseline");
+        check(runtime.changeLabel(20*M,true).equals("80% → 70% since first reading"),"Initial on-battery baseline");
         check(runtime.changeLabel(20*M,false).isEmpty(),"No change for duplicate or stale slots");
         check(runtime.minutesLeft(20*M,false)==-1,"Stale and duplicate slots must not display estimates");
         check(runtime.minutesLeft(24*M,true)==-1,"No estimate after missing reports");
@@ -26,9 +26,9 @@ public final class BatteryRuntimeTest {
         check(runtime.changeLabel(21*M,true).isEmpty(),"No baseline while plugged");
         runtime.record(22*M,69,false);
         runtime.record(23*M,66,false);
-        check(runtime.changeLabel(23*M,true).equals("-3 pts since unplugging"),"New baseline after unplugging");
+        check(runtime.changeLabel(23*M,true).equals("69% → 66% since unplugging"),"New baseline after unplugging");
         runtime.record(27*M,62,false);
-        check(runtime.changeLabel(27*M,true).equals("0 pts since first reading"),"Do not claim past unplugging after a gap");
+        check(runtime.changeLabel(27*M,true).equals("No change since first reading"),"Do not claim past unplugging after a gap");
         check(runtime.minutesLeft(22*M,true)==-1,"Unplugging cannot reuse trend before charge");
 
         runtime=steady();runtime.record(24*M,67,false);
