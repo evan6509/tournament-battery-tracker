@@ -62,6 +62,16 @@ public final class PairingTest {
             check(isolated,"the other tablet's token cannot decrypt readings");
             reply.get(3,TimeUnit.SECONDS);
         }finally{worker.shutdownNow();}
+        String eventMode=Protocol.newKey(), qrMode=Protocol.newKey();
+        Pairing.TabletRoute[] routes2=Pairing.tabletRoutes(false,qrMode,eventMode,false);
+        check(routes2.length==2&&routes2[0].key.equals(eventMode)&&!routes2[0].qr&&!routes2[0].control,
+            "existing event-code reports continue without an implicit control grant");
+        check(routes2[1].key.equals(qrMode)&&routes2[1].qr&&routes2[1].control,
+            "private QR has its own authenticated route and control");
+        check(Pairing.tabletRoutes(false,qrMode,eventMode,true)[0].control,"preserve previous manual opt-in");
+        check(Pairing.tabletRoutes(false,eventMode,eventMode,false).length==1,"do not grant control using shared key as QR");
+        check(Pairing.tabletRoutes(true,qrMode,eventMode,false).length==1,"QR-only mode ignores existing event code");
+        check(Pairing.tabletRoutes(true,"",eventMode,true).length==0,"no fallback to a different credential");
         System.out.println("Pairing tests passed");
     }
 }

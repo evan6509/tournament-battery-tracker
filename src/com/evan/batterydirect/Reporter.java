@@ -10,23 +10,19 @@ import java.util.concurrent.*;
 
 public final class Reporter extends Service {
     static volatile String status="Not reporting";
+    static volatile boolean qrAvailable;
     static final String CHANNEL="battery_direct";
+    private final Handler ui=new Handler(Looper.getMainLooper());
     private NsdManager manager;
-    private NsdManager.RegistrationListener registration;
-    private ServerSocket listener;
+    private Endpoint mainEndpoint,qrEndpoint;
     private ExecutorService worker;
     private final ArrayDeque<long[]> history=new ArrayDeque<>();
     private volatile Protocol.Reading reading;
     private BroadcastReceiver receiver;
     private ScreenHold screenHold;
-    private SharedPreferences settings;
-    private SharedPreferences.OnSharedPreferenceChangeListener awakePreferenceChange;
     static volatile ScreenHold activeHold;
-    static final String AUTO_AWAKE="auto_awake_on_battery";
-    static final String ALLOW_AWAKE="allow_remote_awake";
-    static final String ALLOW_EVENT_AWAKE="allow_event_code_remote_awake";
+    private static final String ALLOW_EVENT_AWAKE="allow_event_code_remote_awake";
 
-    static String remoteAwakePreference(boolean qr){return qr?ALLOW_AWAKE:ALLOW_EVENT_AWAKE;}
     static String displayStatus(){
         ScreenHold hold=activeHold;
         return status+(hold!=null&&hold.isHeld()?" • Stay awake on":"");
@@ -47,20 +43,15 @@ public final class Reporter extends Service {
         reset();history.clear();reading=null;
         SharedPreferences p=getSharedPreferences("setup",MODE_PRIVATE);
         final boolean qr=p.getBoolean("qr_reporter",false);
-        final String key=p.getString(qr?"tablet_qr_token":"key","");
+        final Pairing.TabletRoute[] routes=Pairing.tabletRoutes(qr,p.getString("tablet_qr_token",""),
+            p.getString("key",""),p.getBoolean(ALLOW_EVENT_AWAKE,false));
         final int slot=p.getInt("slot",1);
         final String name=p.getString("label","Tablet "+slot);
-        if(!Protocol.valid(key)){status="Enter the event code";stopSelf();return START_NOT_STICKY;}
+        if(routes.length==0){status="Reopen the app and start tablet reporting";stopSelf();return START_NOT_STICKY;}
         try {
             manager=getSystemService(NsdManager.class);
-            final ServerSocket server=new ServerSocket(0,16);listener=server;
-            final String remoteAwake=remoteAwakePreference(qr);
-            final ScreenHold hold=new ScreenHold(this,()->p.getBoolean(AUTO_AWAKE,true),()->p.getBoolean(remoteAwake,false));
-            screenHold=hold;activeHold=hold;settings=p;
-            awakePreferenceChange=(prefs,changed)->{
-                if(remoteAwake.equals(changed)||AUTO_AWAKE.equals(changed))hold.preferencesChanged();
-            };
-            settings.registerOnSharedPreferenceChangeListener(awakePreferenceChange);
+            final ScreenHold hold=new ScreenHold(this,()->true,()->true);
+            screenHold=hold;activeHold=hold;
             BroadcastReceiver batteryReceiver=new BroadcastReceiver(){
                 @Override public void onReceive(Context c,Intent b){
                     if(Intent.ACTION_SCREEN_OFF.equals(b.getAction())){hold.screenOff();return;}
@@ -84,29 +75,75 @@ public final class Reporter extends Service {
             filter.addAction(Intent.ACTION_USER_PRESENT);
             if(Build.VERSION.SDK_INT>=33)registerReceiver(batteryReceiver,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(batteryReceiver,filter);
             receiver=batteryReceiver;
-            worker=Executors.newSingleThreadExecutor();
-            worker.execute(()->{while(!server.isClosed()){
-                try(Socket client=server.accept()){Protocol.Reading r=reading;if(r!=null)AwakeProtocol.serve(client,key,r,hold::apply);}
-                catch(Exception e){if(server.isClosed())break;}
-            }});
-            NsdServiceInfo info=new NsdServiceInfo();
-            info.setServiceName(Protocol.group(key)+slot+"-"+p.getString("id","000000"));
-            info.setServiceType(Protocol.TYPE);info.setPort(server.getLocalPort());
-            registration=new NsdManager.RegistrationListener(){
-                @Override public void onServiceRegistered(NsdServiceInfo x){if(registration!=this)return;status="Tablet "+slot+" is visible on the LAN";getSystemService(NotificationManager.class).notify(42,note());}
-                @Override public void onRegistrationFailed(NsdServiceInfo x,int code){if(registration!=this)return;status="Discovery failed ("+code+"). Check Wi-Fi and restart monitoring.";getSystemService(NotificationManager.class).notify(42,note());}
-                @Override public void onServiceUnregistered(NsdServiceInfo x){}
-                @Override public void onUnregistrationFailed(NsdServiceInfo x,int code){}
-            };
-            manager.registerService(info,NsdManager.PROTOCOL_DNS_SD,registration);
+            worker=Executors.newFixedThreadPool(2);
+            final String idSuffix=p.getString("id","000000");
+            mainEndpoint=new Endpoint(routes[0],slot,idSuffix,true,hold);
+            mainEndpoint.start();
+            // An existing event-code connection stays up. The inline QR adds its own
+            // authenticated discovery route and never reveals the shared event key.
+            if(routes.length==2){
+                try{
+                    qrEndpoint=new Endpoint(routes[1],slot,idSuffix,false,hold);
+                    qrEndpoint.start();
+                }catch(Exception ignored){
+                    if(qrEndpoint!=null){qrEndpoint.close();qrEndpoint=null;}
+                }
+            }
         }catch(Exception e){reset();status="Could not start: "+e.getMessage();getSystemService(NotificationManager.class).notify(42,note());}
         return START_NOT_STICKY;
     }
+    private final class Endpoint implements NsdManager.RegistrationListener {
+        private final ServerSocket socket=new ServerSocket(0,16);
+        private final String key,id;
+        private final int slot;
+        private final boolean qr,primary,control;
+        private final ScreenHold hold;
+
+        Endpoint(Pairing.TabletRoute route,int slot,String id,boolean primary,ScreenHold hold) throws java.io.IOException{
+            key=route.key;qr=route.qr;control=route.control;
+            this.slot=slot;this.id=id;this.primary=primary;this.hold=hold;
+        }
+        void start(){
+            worker.execute(()->{while(!socket.isClosed()){
+                try(Socket client=socket.accept()){
+                    Protocol.Reading r=reading;
+                    if(r!=null)AwakeProtocol.serve(client,key,r,cmd->control?hold.apply(cmd):AwakeProtocol.OPT_IN);
+                }catch(Exception e){if(socket.isClosed())break;}
+            }});
+            NsdServiceInfo info=new NsdServiceInfo();
+            info.setServiceName(Protocol.group(key)+slot+"-"+id);
+            info.setServiceType(Protocol.TYPE);info.setPort(socket.getLocalPort());
+            manager.registerService(info,NsdManager.PROTOCOL_DNS_SD,this);
+        }
+        @Override public void onServiceRegistered(NsdServiceInfo ignored){ui.post(()->{
+            if(socket.isClosed())return;
+            if(qr)qrAvailable=true;
+            if(primary){
+                status="Tablet "+slot+" is visible on the LAN";
+                getSystemService(NotificationManager.class).notify(42,note());
+            }
+        });}
+        @Override public void onRegistrationFailed(NsdServiceInfo ignored,int code){ui.post(()->{
+            if(socket.isClosed())return;
+            if(qr)qrAvailable=false;
+            if(primary){
+                status="Discovery failed ("+code+"). Check Wi-Fi and restart monitoring.";
+                getSystemService(NotificationManager.class).notify(42,note());
+            }
+            close();
+        });}
+        @Override public void onServiceUnregistered(NsdServiceInfo ignored){}
+        @Override public void onUnregistrationFailed(NsdServiceInfo ignored,int code){}
+        void close(){
+            try{socket.close();}catch(Exception ignored){}
+            try{manager.unregisterService(this);}catch(RuntimeException ignored){}
+        }
+    }
     private void reset(){
+        if(mainEndpoint!=null){mainEndpoint.close();mainEndpoint=null;}
+        if(qrEndpoint!=null){qrEndpoint.close();qrEndpoint=null;}
+        qrAvailable=false;
         if(screenHold!=null){screenHold.close();if(activeHold==screenHold)activeHold=null;screenHold=null;}
-        if(settings!=null){settings.unregisterOnSharedPreferenceChangeListener(awakePreferenceChange);settings=null;awakePreferenceChange=null;}
-        if(registration!=null){try{manager.unregisterService(registration);}catch(RuntimeException ignored){}registration=null;}
-        if(listener!=null){try{listener.close();}catch(Exception ignored){}listener=null;}
         if(worker!=null){worker.shutdownNow();worker=null;}
         if(receiver!=null){unregisterReceiver(receiver);receiver=null;}
     }
