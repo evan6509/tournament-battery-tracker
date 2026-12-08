@@ -38,17 +38,16 @@ public final class Main extends Activity {
     private NsdManager.ResolveListener resolve;
     private final TreeMap<String,Peer> peers=new TreeMap<>();
     private RadioButton dash,tab;
-    private EditText slot;
     private LinearLayout tabletPairing;
     private TextView tabletQrHint;
     private ImageView tabletQrImage;
-    private int renderedQrSlot;
+    private String renderedQrToken;
     private TextView status;
     private static final int SURFACE=0xfff3f6fb, INK=0xff14243a, SUBTLE=0xff40556a, ACCENT=0xff126a73;
     private static final long[] RANGES={60*BatteryHistory.MINUTE,360*BatteryHistory.MINUTE,BatteryHistory.DAY};
     private LinearLayout root,rows,historyRows;
     private ScrollView dashboardScroll,historyScroll;
-    private View historyBar,tabletControls;
+    private View historyBar;
     private ImageButton qrShortcut;
     private boolean showingHistory,historyDirty,historyScheduled;
     private int historyRange=1;
@@ -80,7 +79,7 @@ public final class Main extends Activity {
 
     private static final class Peer {
         final NsdServiceInfo info;
-        final int slot;
+        final int slot,wireSlot;
         InetAddress address;
         int port;
         boolean busy, present=true;
@@ -89,11 +88,10 @@ public final class Main extends Activity {
         final BatteryRuntime runtime=new BatteryRuntime();
         int awakeState=AwakeProtocol.UNSUPPORTED, pendingAwake=AwakeProtocol.QUERY;
         boolean legacy,awakeSending;
-        Peer(NsdServiceInfo i,int s){info=i;slot=s;}
+        Peer(NsdServiceInfo i,Pairing.Match m){info=i;slot=m.dashboardSlot;wireSlot=m.wireSlot;}
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private TextView text(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(INK);return v;}
-    private EditText field(String hint,String value,int type,int limit){EditText v=new EditText(this);v.setHint(hint);v.setSingleLine(true);v.setInputType(type);v.setText(value);v.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(limit)});root.addView(v);return v;}
     private Button button(LinearLayout bar,String name,Runnable task){Button b=new Button(this);b.setText(name);b.setAllCaps(false);b.setOnClickListener(v->task.run());bar.addView(b,new LinearLayout.LayoutParams(0,-2,1));return b;}
     private TextView heading(String value,int size){
         TextView v=text(value,size);v.setTypeface(null,Typeface.BOLD);if(Build.VERSION.SDK_INT>=28)v.setAccessibilityHeading(true);return v;
@@ -159,9 +157,6 @@ public final class Main extends Activity {
         RadioGroup role=new RadioGroup(this);role.setOrientation(RadioGroup.HORIZONTAL);root.addView(role);
         dash=new RadioButton(this);dash.setId(View.generateViewId());dash.setText("Dashboard");role.addView(dash);
         tab=new RadioButton(this);tab.setId(View.generateViewId());tab.setText("Tablet");role.addView(tab);
-        slot=field("Tablet number (1–16)",String.valueOf(p.getInt("slot",1)),InputType.TYPE_CLASS_NUMBER,2);
-        LinearLayout reportingBar=new LinearLayout(this);tabletControls=reportingBar;root.addView(reportingBar);
-        button(reportingBar,"Save tablet settings",this::startTabletFromSettings);
         LinearLayout toolsBar=new LinearLayout(this);historyBar=toolsBar;root.addView(toolsBar);
         Button historyButton=button(toolsBar,"Battery history",this::openHistory);
         historyButton.setTextColor(ACCENT);historyButton.setTypeface(null,Typeface.BOLD);
@@ -178,13 +173,6 @@ public final class Main extends Activity {
         tabletQrImage=new ImageView(this);tabletQrImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
         tabletPairing.addView(tabletQrImage,new LinearLayout.LayoutParams(-1,dp(255)));
         root.addView(tabletPairing);
-        slot.addTextChangedListener(new android.text.TextWatcher(){
-            @Override public void beforeTextChanged(CharSequence text,int start,int count,int after){}
-            @Override public void onTextChanged(CharSequence text,int start,int before,int count){
-                if(tab.isChecked())refreshTabletQr();
-            }
-            @Override public void afterTextChanged(android.text.Editable value){}
-        });
         role.setOnCheckedChangeListener((g,id)->applyRole(id==tab.getId()));
         role.check(p.getBoolean("tablet",false)?tab.getId():dash.getId());
         if(state!=null&&dash.isChecked()&&state.getBoolean("showingHistory"))openHistory();
@@ -209,13 +197,12 @@ public final class Main extends Activity {
 
     private void applyRole(boolean tablet){
         p.edit().putBoolean("tablet",tablet).apply();
-        for(View view:new View[]{slot,tabletControls,tabletPairing})
-            view.setVisibility(tablet?View.VISIBLE:View.GONE);
+        tabletPairing.setVisibility(tablet?View.VISIBLE:View.GONE);
         for(View view:new View[]{rows,historyBar})view.setVisibility(tablet?View.GONE:View.VISIBLE);
         qrShortcut.setVisibility(tablet?View.GONE:View.VISIBLE);
         if(tablet){
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            stopWatch();if(visible)Reporter.ensureRunning(this);showReporterStatus();
+            stopWatch();prepareTablet();if(visible)Reporter.ensureRunning(this);showReporterStatus();
         }else{
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
             startDashboard(dashboardCode());
@@ -223,14 +210,16 @@ public final class Main extends Activity {
     }
 
     private void showReporterStatus(){
-        status.setText(Reporter.isConfigured(p)?Reporter.displayStatus():"Save a tablet number once. Reporting starts automatically after setup.");
+        status.setText(Reporter.displayStatus());
         refreshTabletQr();
     }
 
     private void showMenu(View anchor){
         PopupMenu menu=new PopupMenu(this,anchor,Gravity.START);
         if(tab.isChecked()){
-            menu.getMenu().add("Enter event code").setOnMenuItemClickListener(i->{editEventCode(true);return true;});
+            if(usesLegacyEventCode())
+                menu.getMenu().add("Change legacy event code").setOnMenuItemClickListener(i->{editEventCode(true);return true;});
+            menu.getMenu().add("Retry reporting").setOnMenuItemClickListener(i->{Reporter.applySettings(this);return true;});
             menu.getMenu().add("Notification settings").setOnMenuItemClickListener(i->{openNotificationSettings();return true;});
         }else{
             menu.getMenu().add("Choose tablets").setOnMenuItemClickListener(i->{chooseTablets();return true;});
@@ -270,11 +259,18 @@ public final class Main extends Activity {
         return Protocol.valid(saved)?saved:"";
     }
 
-    private void startTabletFromSettings(){
-        int i=tabletSlot();if(i==0)return;
-        String current=p.getString("key","");
-        if(!p.getBoolean("qr_reporter",false)&&Protocol.valid(current))startTablet(i,false,current);
-        else startTablet(i,true,"");
+    private boolean usesLegacyEventCode(){
+        return !p.getBoolean("qr_reporter",false)&&Selection.bit(p.getInt("slot",0))!=0&&
+            Protocol.valid(p.getString("key",""));
+    }
+
+    private void prepareTablet(){
+        String token=tabletQrToken();
+        // Keep an existing wire slot (manual mode and older dashboards still use it).
+        // A fresh tablet can use the same wire slot as every other private QR endpoint.
+        if(!Reporter.isConfigured(p))
+            p.edit().putBoolean("qr_reporter",true).putInt("slot",1)
+                .putString("tablet_qr_token",token).apply();
     }
 
     private void editEventCode(boolean tablet){
@@ -301,8 +297,9 @@ public final class Main extends Activity {
                 input.setError("Enter a 16-character event code.");return;
             }
             if(tablet){
-                int i=tabletSlot();if(i==0){dialog.dismiss();return;}
-                startTablet(i,false,entered);
+                if(!usesLegacyEventCode()){dialog.dismiss();return;}
+                p.edit().putString("key",entered).apply();
+                Reporter.applySettings(this);
             }else startDashboard(entered);
             dialog.dismiss();
         });
@@ -311,26 +308,6 @@ public final class Main extends Activity {
         });
     }
     private void message(String value){Toast.makeText(this,value,Toast.LENGTH_LONG).show();}
-    private int enteredTabletSlot(){
-        try{int i=Integer.parseInt(slot.getText().toString());return Selection.bit(i)!=0?i:0;}
-        catch(NumberFormatException ignored){return 0;}
-    }
-    private int tabletSlot(){
-        int i=enteredTabletSlot();
-        if(i==0)message("Choose a tablet number from 1 to 16.");
-        return i;
-    }
-    private void startTablet(int i, boolean qr, String k){
-        SharedPreferences.Editor settings=p.edit().putBoolean("tablet",true).putBoolean("qr_reporter",qr)
-            .putInt("slot",i);
-        settings.remove("label");
-        settings.putString("tablet_qr_token",tabletQrToken());
-        if(!qr)settings.putString("key",k);
-        settings.apply();
-        Reporter.qrAvailable=false;
-        Reporter.applySettings(this);
-        status.setText("Starting monitoring…");refreshTabletQr();
-    }
     private void openNotificationSettings(){
         Reporter.ensureChannel(getSystemService(NotificationManager.class));
         Intent appSettings=new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -358,24 +335,20 @@ public final class Main extends Activity {
     }
 
     private void refreshTabletQr(){
-        int i=enteredTabletSlot();
-        if(i==0){
-            tabletQrImage.setVisibility(View.GONE);
-            tabletQrHint.setText("Enter a tablet number from 1 to 16.");
-            return;
-        }
-        tabletQrImage.setVisibility(View.VISIBLE);
-        boolean ready=Reporter.qrAvailable&&p.getInt("slot",1)==i;
-        tabletQrHint.setText(ready?"Scan this with a dashboard phone. Keep this code private.":
-            "Save tablet settings and wait until reporting is online before scanning.");
-        if(renderedQrSlot==i)return;
+        boolean ready=Reporter.qrAvailable;
+        tabletQrImage.setVisibility(ready?View.VISIBLE:View.GONE);
+        tabletQrHint.setText(ready?"Scan this on the dashboard phone to assign the next tablet number. Keep this code private.":
+            "The pairing QR appears when reporting is online.");
+        if(!ready)return;
+        String token=tabletQrToken();
+        if(token.equals(renderedQrToken))return;
         try{
-            tabletQrImage.setImageDrawable(qrDrawable(Pairing.encode(i,tabletQrToken()),348));
-            tabletQrImage.setContentDescription("Tablet "+i+" pairing QR code");
-            renderedQrSlot=i;
+            tabletQrImage.setImageDrawable(qrDrawable(Pairing.encode(token),348));
+            tabletQrImage.setContentDescription("Tablet pairing QR code");
+            renderedQrToken=token;
         }catch(com.google.zxing.WriterException e){
-            tabletQrImage.setImageDrawable(null);renderedQrSlot=0;
-            tabletQrHint.setText("Could not display the QR code. Try entering the tablet number again.");
+            tabletQrImage.setImageDrawable(null);renderedQrToken=null;
+            tabletQrHint.setText("Could not display the pairing QR.");
         }
     }
     private BitmapDrawable qrDrawable(String payload,int size) throws com.google.zxing.WriterException{
@@ -481,36 +454,21 @@ public final class Main extends Activity {
         if(setup!=null){confirmDashboardSetup(setup);return;}
         Pairing pair=Pairing.decode(payload);
         if(pair==null){message("That isn’t a valid tablet pairing QR.");return;}
-        String[] old=savedPairings();
-        if(old[pair.slot]!=null&&!old[pair.slot].equals(pair.token)){
-            new AlertDialog.Builder(this).setTitle("Replace tablet #"+pair.slot+"?")
-                .setMessage("A different tablet is already paired to this number.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Replace",(d,w)->savePairing(pair)).show();
-        }else{
-            for(int i=1;i<=16;i++)if(i!=pair.slot&&pair.token.equals(old[i])){
-                final int previous=i;
-                new AlertDialog.Builder(this).setTitle("Move tablet #"+previous+" to #"+pair.slot+"?")
-                    .setNegativeButton("Cancel",null).setPositiveButton("Move",(d,w)->savePairing(pair)).show();
-                return;
-            }
-            savePairing(pair);
-        }
+        savePairing(pair.token);
     }
-    private void savePairing(Pairing pair){
-        // Keep the running dashboard's manual event, or the last valid saved one.
+    private void savePairing(String token){
         String k=watch?code:dashboardCode();
+        if(token.equals(k)){message("A shared event code isn’t a private tablet pairing.");return;}
         final String scope=selectionKey(k);
         String[] old=savedPairings();
+        int assigned=Pairing.dashboardSlot(token,old);
+        if(assigned==0){message("All 16 tablet slots are paired. Forget a tablet before scanning another.");return;}
+        if(token.equals(old[assigned])){message("Already paired as Tablet "+assigned+".");return;}
         int mask=p.getInt(scope,Protocol.valid(k)?Selection.ALL:pairingMask(old));
-        SharedPreferences.Editor edit=p.edit();
-        for(int i=1;i<=16;i++)if(i!=pair.slot&&pair.token.equals(old[i])){
-            edit.remove("qr_slot_"+i).remove(scope+"_label_"+i);
-            if(k.isEmpty())mask&=~Selection.bit(i);
-        }
-        if(!pair.token.equals(old[pair.slot]))edit.remove(scope+"_label_"+pair.slot);
-        edit.putString("qr_slot_"+pair.slot,pair.token).putInt(scope,mask|Selection.bit(pair.slot)).apply();
+        p.edit().remove(scope+"_label_"+assigned).putString("qr_slot_"+assigned,token)
+            .putInt(scope,mask|Selection.bit(assigned)).apply();
         startDashboard(k);
-        message("Tablet #"+pair.slot+" paired. Waiting for its battery reading.");
+        message("Paired as Tablet "+assigned+". Waiting for its battery reading.");
     }
     private String tabletName(String event,int slot){
         String[] tokens=savedPairings();
@@ -602,10 +560,10 @@ public final class Main extends Activity {
             public void onStopDiscoveryFailed(String type,int n){}
             public void onServiceFound(NsdServiceInfo i){ui.post(()->{
                 if(discovery!=this)return;
-                int slot=activeRoutes.slotOf(i.getServiceName());
-                if(slot==0)return;
+                Pairing.Match match=activeRoutes.match(i.getServiceName());
+                if(match==null)return;
                 Peer known=peers.get(i.getServiceName());
-                if(known==null&&peers.size()<64)peers.put(i.getServiceName(),new Peer(i,slot));
+                if(known==null&&peers.size()<64)peers.put(i.getServiceName(),new Peer(i,match));
                 else if(known!=null){known.present=true;known.address=null;known.resolveAfter=0;known.legacy=false;}
                 nextResolve();
             });}
@@ -656,7 +614,7 @@ public final class Main extends Activity {
             AwakeProtocol.Result packet=null;
             try {
                 if(!legacy){
-                    try {packet=AwakeProtocol.request(address,port,token,peer.slot,command);}
+                    try {packet=AwakeProtocol.request(address,port,token,peer.wireSlot,command);}
                     catch(java.io.EOFException|SocketException oldPeer){
                         if(command==AwakeProtocol.QUERY)
                             packet=new AwakeProtocol.Result(Protocol.read(address,port,token),AwakeProtocol.UNSUPPORTED);
@@ -673,7 +631,7 @@ public final class Main extends Activity {
                 if(!Selection.picked(selection,peer.slot)){
                     peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;return;
                 }
-                if(result!=null && peer.present && result.reading.slot==peer.slot){
+                if(result!=null && peer.present && result.reading.slot==peer.wireSlot){
                     peer.data=result.reading;peer.seen=receivedAt;peer.awakeState=result.state;
                     peer.legacy=result.state==AwakeProtocol.UNSUPPORTED;
                     peer.runtime.record(receivedAt,peer.data.level,peer.data.plugged);
@@ -807,7 +765,10 @@ public final class Main extends Activity {
         int mask=watch?selection:p.getInt(scope,eligible)&eligible;
         historyRows.removeAllViews();historyPlots.clear();
         java.text.DateFormat clock=android.text.format.DateFormat.getTimeFormat(this);
-        List<BatteryHistory.Series> all=batteryHistory.series(scope,mask,end);
+        String[] tokens=savedPairings();
+        Pairing.Routes historyRoutes=new Pairing.Routes(historyCode,tokens);
+        List<BatteryHistory.Series> all=new ArrayList<>(batteryHistory.series(scope,mask,end));
+        all.removeIf(series->historyRoutes.slotOf(series.device)!=series.slot);
         int[] copies=new int[17];for(BatteryHistory.Series series:all)copies[series.slot]++;
         for(BatteryHistory.Series series:all){
             List<BatteryHistory.Point> points=series.pointsBetween(start,end);
@@ -817,10 +778,7 @@ public final class Main extends Activity {
             card.setBackground(surface(Color.WHITE,0xffd9e3eb,14));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
             lp.topMargin=dp(10);historyRows.addView(card,lp);
-            String token=savedPairings()[series.slot];
-            boolean currentToken=token!=null&&series.device.startsWith(Protocol.group(token));
-            boolean manual=Protocol.valid(historyCode)&&series.device.startsWith(Protocol.group(historyCode));
-            String override=currentToken||manual?p.getString(TabletNames.key(historyCode,currentToken?token:null,series.slot),""):"";
+            String override=p.getString(TabletNames.key(historyCode,tokens[series.slot],series.slot),"");
             String title=TabletNames.withSlot(series.slot,TabletNames.display(series.slot,override));
             if(copies[series.slot]>1)title+="  ·  …"+series.device.substring(Math.max(0,series.device.length()-4));
             card.addView(heading(title,17));
@@ -984,7 +942,7 @@ public final class Main extends Activity {
         ageLabels.clear();nextStaleAt=Long.MAX_VALUE;
         Peer[] selected=new Peer[17];int[] copies=new int[17];
         for(Peer peer:peers.values())if(peer.data!=null){
-            int i=peer.data.slot;
+            int i=peer.slot;
             if(!Selection.picked(selection,i))continue;
             if(ReadingAge.fresh(now,peer.seen)){
                 copies[i]++;

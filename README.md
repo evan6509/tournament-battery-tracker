@@ -3,13 +3,13 @@
 Install the same Android APK on your Android phone and up to 16 tournament tablets (Android 8.0+). There is no separate collector, laptop, cloud account, DNS record or IP address to enter.
 
 1. Connect the phone and tablets to the same Wi-Fi with device-to-device traffic and multicast discovery enabled. Internet is not required.
-2. On each tablet, choose **Tablet**, set a unique number from 1 to 16, and tap **Save tablet settings**. The pairing QR appears at the bottom of the Tablet screen. On the phone, choose **Dashboard** and use the top-right **QR icon** to scan it. Only the phone needs a camera. Then return the tablet to your scoring app.
-3. Repeat for the remaining tablets. The dashboard stores each pairing, automatically starts discovery when opened, and polls while visible. Use the top-left **Menu → Manage pairings** and the tablet’s **Forget** button to remove a pairing. Scanning a different tablet for an occupied slot asks before replacing it.
-4. After the tablet number is saved once, reporting starts automatically when the app opens in Tablet mode, and resumes after a reboot (after the first unlock) or an in-place app update. The phone dashboard reconnects when opened. No need to tap Save or scan again, unless you change the tablet’s slot. If Android has force-stopped or restricted the app, reopen it to resume.
+2. On each tablet, choose **Tablet**. Reporting starts automatically and a pairing QR appears. No number to enter and no Start button. On the phone, choose **Dashboard** and scan with the top-right **QR icon**. Only the phone needs a camera.
+3. Scan the tablets in the order you want them numbered. The phone assigns **Tablet 1**, **Tablet 2**, and so on. Existing pairings keep their numbers, and rescanning a paired tablet doesn’t move it. Use **Menu → Manage pairings → Forget** to remove a pairing without renumbering others. New scans append while higher numbers are available, then fill any gaps.
+4. Reporting resumes after reboot (after first unlock) or an in-place app update. If Android has force-stopped or restricted the app, reopen it. Update the dashboard phones before scanning new tablet QRs; new phones can still scan the older numbered QR format.
 
-### Manual setup and picking tablets
+### Existing event-code setups and picking tablets
 
-On the phone, use **Menu → Event code → New code → Save**, or enter an existing event code and save it. On each manual tablet, select **Menu → Enter event code**, enter the same 16-character code, then tap **Save**. A tablet configured with an event code can still show a separate, private QR for pairing. Pairing the tablet by QR does not stop its event-code reporting. On a dashboard, a QR pairing takes precedence on that slot. On the phone, **Menu → Choose tablets → Save picks** lets you monitor only certain slots.
+Existing manual event-code tablets keep reporting on their previously configured slots. On the dashboard, use **Menu → Event code** to join their event. An already configured legacy tablet can change its event code in its menu, and it still shows a private QR. New tablets use QR pairing instead of manual numbers. A QR pairing takes precedence on its assigned dashboard slot. On the phone, **Menu → Choose tablets → Save picks** lets you monitor only certain slots.
 
 The dashboard shows battery percentage, external power, stale readings, and recent percentage change. It highlights unplugged tablets at or below 20%, but doesn’t send background alerts or collect while the dashboard is closed.
 

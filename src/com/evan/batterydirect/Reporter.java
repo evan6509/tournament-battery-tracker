@@ -150,7 +150,7 @@ public final class Reporter extends Service {
             if(socket.isClosed())return;
             if(qr)qrAvailable=true;
             if(primary){
-                status="Tablet "+slot+" is visible on the LAN";
+                status="Reporting on the local network";
                 getSystemService(NotificationManager.class).notify(42,note());
             }
         });}
@@ -159,7 +159,7 @@ public final class Reporter extends Service {
             if(qr)qrAvailable=false;
             if(primary){
                 running=false;
-                status="Discovery failed ("+code+"). Check Wi-Fi and restart monitoring.";
+                status="Discovery failed ("+code+"). Check Wi-Fi and use Retry reporting.";
                 getSystemService(NotificationManager.class).notify(42,note());
             }
             close();

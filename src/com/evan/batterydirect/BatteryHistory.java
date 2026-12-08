@@ -17,7 +17,7 @@ final class BatteryHistory {
 
     static final class Series {
         final String scope,device;
-        final int slot;
+        int slot;
         String label;
         final ArrayDeque<Point> points=new ArrayDeque<>();
         Series(String scope,String device,int slot,String label){
@@ -64,7 +64,8 @@ final class BatteryHistory {
         }
         Point last=series.last();
         if(last!=null&&time<last.time)return false;
-        boolean changed=!label.equals(series.label);
+        boolean changed=series.slot!=slot||!label.equals(series.label);
+        series.slot=slot;
         series.label=label;
         if(last==null||time-last.time>=INTERVAL){
             series.points.addLast(new Point(time,percent));

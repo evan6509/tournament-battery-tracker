@@ -42,6 +42,12 @@ public final class BatteryHistoryTest {
         check(copy.series("event a",Selection.ALL,t+BatteryHistory.DAY+9*m).isEmpty(),"history expires");
         BatteryHistory backwards=BatteryHistory.load(h.save(t+8*m),t+m);
         check(backwards.series("event a",Selection.ALL,t+m).get(0).last().time==t+m,"drop future readings");
+        BatteryHistory moved=new BatteryHistory();
+        moved.record("event","same-device",1,"Tablet 1",t,80);
+        check(moved.record("event","same-device",2,"Tablet 2",t+1000,80),"move series without requiring a new sample");
+        moved=BatteryHistory.load(moved.save(t+1000),t+1000);
+        check(moved.series("event",Selection.bit(1),t+1000).isEmpty()&&
+            moved.series("event",Selection.bit(2),t+1000).get(0).last().percent==80,"history follows the tablet after reassignment");
         BatteryHistory bound=new BatteryHistory();
         for(int i=0;i<60;i++)bound.record("scope","peer-"+i,1,"Peer",t+i,80);
         check(bound.series("scope",Selection.ALL,t+60).size()==48,"bounded devices");
