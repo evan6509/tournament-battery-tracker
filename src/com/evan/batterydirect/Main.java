@@ -1,6 +1,7 @@
 package com.evan.batterydirect;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.content.*;
@@ -240,7 +241,28 @@ public final class Main extends Activity {
         }
         menu.getMenu().add(updateBusy?"Checking or downloading…":"Check for updates").setEnabled(!updateBusy)
             .setOnMenuItemClickListener(i->{checkUpdates();return true;});
+        menu.getMenu().add("Reset app data").setOnMenuItemClickListener(i->{confirmReset();return true;});
         menu.show();
+    }
+
+    private void confirmReset(){
+        boolean tablet=tab.isChecked();
+        String detail="This permanently erases this device’s pairings, event code, names, battery history, and app settings. The app will close. Other devices’ data will not be erased.";
+        if(tablet)detail+=" Reporting stops on this tablet, and you’ll need to set it up again and re-scan its new pairing QR on any dashboards that used it.";
+        else detail+=" Set up this dashboard again when you reopen the app.";
+        AlertDialog dialog=new AlertDialog.Builder(this)
+            .setTitle("Reset app data on this device?")
+            .setMessage(detail)
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Erase app data",(d,w)->{
+                ActivityManager manager=getSystemService(ActivityManager.class);
+                try{
+                    if(manager!=null&&manager.clearApplicationUserData())return;
+                }catch(SecurityException ignored){}
+                message("Could not reset app data. Use Android Settings → Apps → Tournament Battery Direct → Storage.");
+            }).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(0xff9b3416));
+        dialog.show();
     }
 
     private String dashboardCode(){

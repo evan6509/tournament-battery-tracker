@@ -21,6 +21,10 @@ On the first phone, open **Dashboard → Menu → Add a second dashboard**. On t
 
 The QR copies the first phone’s pairings, event code (if configured), and selected slots. Importing on an already configured phone replaces its setup only after confirmation; it does not affect the first phone or the tablets. Changes to pairings or selected slots after copying are independent. Battery history and tablet nicknames are local to each phone. Keep the setup code private: it gives the second dashboard the same access as the first, including shared Stay awake controls where authorized. Either trusted dashboard can change that tablet-side setting; both see its state on their next poll.
 
+### Reset app data
+
+In either mode, open **Menu → Reset app data** and confirm **Erase app data** to return just this device to a fresh install. Pairings, event code, selections, nicknames, battery history, and app settings are erased, and the app closes. Android also resets the app’s runtime permissions. The app remains installed and nothing is erased on other devices. If you reset a reporting tablet, set it up again and re-scan its new QR on dashboards that were paired to it.
+
 ### Keep a scoring tablet’s screen awake
 
 While tablet reporting runs, the app keeps an already awake, unlocked screen on (possibly dimmed) by default **only on battery**. Plugging in USB or another power source releases the app’s hold, even at 100% or if charging is paused. Enable Android’s Developer options → **Stay awake** for plugged-in operation. The app does not change that system setting. Unplugging resumes the hold if the tablet is awake and unlocked, including while VEX TM Mobile is in front.
