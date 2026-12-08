@@ -47,9 +47,26 @@ final class Pairing {
         return last<16?last+1:firstFree;
     }
 
+    private static final java.util.regex.Pattern DEVICE_ID=
+        java.util.regex.Pattern.compile("([0-9a-f]{8})(?: \\([2-9][0-9]*\\)| \\([1-9][0-9]+\\))?");
+
     static final class Match {
         final int dashboardSlot,wireSlot;
-        Match(int dashboardSlot,int wireSlot){this.dashboardSlot=dashboardSlot;this.wireSlot=wireSlot;}
+        final boolean privateRoute;
+        final String identity;
+        Match(int dashboardSlot,int wireSlot,boolean privateRoute,String service,String group){
+            this.dashboardSlot=dashboardSlot;this.wireSlot=wireSlot;this.privateRoute=privateRoute;
+            int dash=service.indexOf('-',group.length());
+            String suffix=service.substring(dash+1);
+            // Reporter uses the same wire slot and persistent device ID for both routes.
+            // Android can add a numeric DNS-SD conflict suffix to either service name.
+            java.util.regex.Matcher m=DEVICE_ID.matcher(suffix);
+            identity=m.matches()?wireSlot+"-"+m.group(1):null;
+        }
+
+        boolean shadowedBy(java.util.Set<String> privateIdentities){
+            return !privateRoute&&identity!=null&&privateIdentities.contains(identity);
+        }
     }
 
     static final class TabletRoute {
@@ -90,11 +107,11 @@ final class Pairing {
             for (int slot=1;slot<=16;slot++){
                 if(groups[slot]==null)continue;
                 int wire=Selection.slotOf(serviceName,groups[slot]);
-                if(wire!=0)return new Match(slot,wire);
+                if(wire!=0)return new Match(slot,wire,true,serviceName,groups[slot]);
             }
             if(manualGroup==null)return null;
             int slot=Selection.slotOf(serviceName,manualGroup);
-            return slot!=0&&tokens[slot]==null?new Match(slot,slot):null;
+            return slot!=0&&tokens[slot]==null?new Match(slot,slot,false,serviceName,manualGroup):null;
         }
 
         int slotOf(String serviceName) {

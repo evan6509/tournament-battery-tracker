@@ -80,6 +80,8 @@ public final class Main extends Activity {
     private static final class Peer {
         final NsdServiceInfo info;
         final int slot,wireSlot;
+        final Pairing.Match route;
+        boolean shadowed;
         InetAddress address;
         int port;
         boolean busy, present=true;
@@ -88,7 +90,7 @@ public final class Main extends Activity {
         final BatteryRuntime runtime=new BatteryRuntime();
         int awakeState=AwakeProtocol.UNSUPPORTED, pendingAwake=AwakeProtocol.QUERY;
         boolean legacy,awakeSending;
-        Peer(NsdServiceInfo i,Pairing.Match m){info=i;slot=m.dashboardSlot;wireSlot=m.wireSlot;}
+        Peer(NsdServiceInfo i,Pairing.Match m){info=i;route=m;slot=m.dashboardSlot;wireSlot=m.wireSlot;}
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private TextView text(String s,int size){TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(INK);return v;}
@@ -565,34 +567,57 @@ public final class Main extends Activity {
                 Peer known=peers.get(i.getServiceName());
                 if(known==null&&peers.size()<64)peers.put(i.getServiceName(),new Peer(i,match));
                 else if(known!=null){known.present=true;known.address=null;known.resolveAfter=0;known.legacy=false;}
+                updateRouteVisibility();
                 nextResolve();
+                show();
             });}
             public void onServiceLost(NsdServiceInfo i){ui.post(()->{
                 if(discovery!=this)return;Peer peer=peers.get(i.getServiceName());
                 if(peer!=null){peer.present=false;peer.address=null;peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;}
+                updateRouteVisibility();
+                nextResolve();
+                show();
             });}
         };
         try{nsd.discoverServices(Protocol.TYPE,NsdManager.PROTOCOL_DNS_SD,discovery);}
         catch(RuntimeException ex){discovery=null;discoveryStatus="Could not start discovery. Check Wi‑Fi.";}
     }
+    private Set<String> privateRouteIdentities(){
+        Set<String> identities=new HashSet<>();
+        for(Peer p:peers.values())if(p.present&&p.route.privateRoute&&p.route.identity!=null)
+            identities.add(p.route.identity);
+        return identities;
+    }
+
+    private void updateRouteVisibility(){
+        Set<String> privateIdentities=privateRouteIdentities();
+        for(Peer p:peers.values()){
+            boolean shadowed=p.route.shadowedBy(privateIdentities);
+            if(shadowed==p.shadowed)continue;
+            p.shadowed=shadowed;
+            p.address=null;p.resolveAfter=0;p.data=null;p.seen=0;
+            p.pendingAwake=AwakeProtocol.QUERY;p.awakeSending=false;p.runtime.reset();
+        }
+    }
+
     private void stopDiscovery(){
         epoch++;
         if(discovery!=null){NsdManager.DiscoveryListener old=discovery;discovery=null;try{nsd.stopServiceDiscovery(old);}catch(RuntimeException ignored){}}
-        for(Peer peer:peers.values()){peer.busy=false;peer.present=false;peer.address=null;peer.resolveAfter=0;peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;}
+        for(Peer peer:peers.values()){peer.busy=false;peer.present=false;peer.shadowed=false;peer.address=null;peer.resolveAfter=0;peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;}
     }
     private void stopWatch(){watch=false;stopDiscovery();}
     void nextResolve(){
         if(resolve!=null||!visible||!watch)return;
         long now=SystemClock.elapsedRealtime();
         for(Peer peer:peers.values()){
-            if(!Selection.picked(selection,peer.slot)||!peer.present||peer.address!=null||peer.resolveAfter>now)continue;
+            if(!Selection.picked(selection,peer.slot)||!peer.present||peer.shadowed||peer.address!=null||peer.resolveAfter>now)continue;
             final int marker=epoch;
             resolve=new NsdManager.ResolveListener(){
                 public void onResolveFailed(NsdServiceInfo i,int err){complete(null);}
                 public void onServiceResolved(NsdServiceInfo i){complete(i);}
                 void complete(NsdServiceInfo i){ui.post(()->{
                     if(resolve!=this)return;resolve=null;
-                    if(marker==epoch&&peer.present){
+                    if(marker==epoch&&peer.present&&!peer.shadowed){
                         if(i==null||i.getHost()==null)peer.resolveAfter=SystemClock.elapsedRealtime()+10000;
                         else{peer.address=i.getHost();peer.port=i.getPort();poll(peer);}
                     }
@@ -604,7 +629,7 @@ public final class Main extends Activity {
         }
     }
     private void poll(Peer peer){
-        if(!Selection.picked(selection,peer.slot)||peer.address==null||peer.busy||!peer.present)return;
+        if(!Selection.picked(selection,peer.slot)||peer.address==null||peer.busy||!peer.present||peer.shadowed)return;
         int mark=epoch,port=peer.port,command=peer.pendingAwake;
         InetAddress address=peer.address;
         String token=routes.token(peer.slot);
@@ -628,7 +653,7 @@ public final class Main extends Activity {
                 if(mark!=epoch)return;
                 peer.busy=false;
                 if(command!=AwakeProtocol.QUERY)peer.awakeSending=false;
-                if(!Selection.picked(selection,peer.slot)){
+                if(peer.shadowed||!Selection.picked(selection,peer.slot)){
                     peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;return;
                 }
                 if(result!=null && peer.present && result.reading.slot==peer.wireSlot){
@@ -661,7 +686,7 @@ public final class Main extends Activity {
         });
     }
     private void requestAwake(Peer peer,int copies,boolean on){
-        if(!watch||copies!=1||peer.address==null||!peer.present||
+        if(!watch||copies!=1||peer.address==null||!peer.present||peer.shadowed||
             !ReadingAge.fresh(SystemClock.elapsedRealtime(),peer.seen)||peer.awakeSending)return;
         if(peer.data==null)return;
         if(peer.awakeState==AwakeProtocol.OPT_IN){message("Enable Stay awake and remote control on the tablet first.");return;}
@@ -767,8 +792,17 @@ public final class Main extends Activity {
         java.text.DateFormat clock=android.text.format.DateFormat.getTimeFormat(this);
         String[] tokens=savedPairings();
         Pairing.Routes historyRoutes=new Pairing.Routes(historyCode,tokens);
+        Set<String> privateIdentities=privateRouteIdentities();
+        for(BatteryHistory.Series series:batteryHistory.series(scope,Selection.ALL,end)){
+            Pairing.Match matched=historyRoutes.match(series.device);
+            if(matched!=null&&matched.privateRoute&&matched.dashboardSlot==series.slot&&matched.identity!=null)
+                privateIdentities.add(matched.identity);
+        }
         List<BatteryHistory.Series> all=new ArrayList<>(batteryHistory.series(scope,mask,end));
-        all.removeIf(series->historyRoutes.slotOf(series.device)!=series.slot);
+        all.removeIf(series->{
+            Pairing.Match matched=historyRoutes.match(series.device);
+            return matched==null||matched.dashboardSlot!=series.slot||matched.shadowedBy(privateIdentities);
+        });
         int[] copies=new int[17];for(BatteryHistory.Series series:all)copies[series.slot]++;
         for(BatteryHistory.Series series:all){
             List<BatteryHistory.Point> points=series.pointsBetween(start,end);
@@ -907,7 +941,7 @@ public final class Main extends Activity {
             int i=options[j];
             String label=tabletName(k,i);
             boolean discovered=false;
-            if(k.equals(code))for(Peer peer:peers.values())if(peer.slot==i&&peer.present){discovered=true;break;}
+            if(k.equals(code))for(Peer peer:peers.values())if(peer.slot==i&&peer.present&&!peer.shadowed){discovered=true;break;}
             names[j]="#"+i+"  "+label+(discovered?"  •  Discovered":"");
             checked[j]=Selection.picked(draft[0],i);
         }
@@ -941,7 +975,7 @@ public final class Main extends Activity {
         long now=SystemClock.elapsedRealtime();
         ageLabels.clear();nextStaleAt=Long.MAX_VALUE;
         Peer[] selected=new Peer[17];int[] copies=new int[17];
-        for(Peer peer:peers.values())if(peer.data!=null){
+        for(Peer peer:peers.values())if(peer.data!=null&&!peer.shadowed){
             int i=peer.slot;
             if(!Selection.picked(selection,i))continue;
             if(ReadingAge.fresh(now,peer.seen)){

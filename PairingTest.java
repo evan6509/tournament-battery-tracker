@@ -64,6 +64,19 @@ public final class PairingTest {
         check(Pairing.dashboardSlot(tablet,scanOrder)==0,"full dashboard never overwrites pairings");
         scanOrder[6]=null;
         check(Pairing.dashboardSlot(tablet,scanOrder)==6,"reuse a hole when the highest slot is already taken");
+        String[] legacyPair=new String[17];legacyPair[1]=tablet;
+        Pairing.Routes dual=new Pairing.Routes(legacy,legacyPair);
+        Pairing.Match privateAd=dual.match(Protocol.group(tablet)+"2-a03f056d (2)");
+        Pairing.Match manualAd=dual.match(Protocol.group(legacy)+"2-a03f056d");
+        java.util.Set<String> privateIds=java.util.Collections.singleton(privateAd.identity);
+        check(privateAd.privateRoute&&privateAd.dashboardSlot==1&&manualAd.dashboardSlot==2,
+            "a legacy tablet can advertise under two slots before deduplication");
+        check(!privateAd.shadowedBy(privateIds)&&manualAd.shadowedBy(privateIds),"prefer the paired private route");
+        check(!manualAd.shadowedBy(java.util.Collections.emptySet()),"manual fallback when private advertisement is absent");
+        check(!dual.match(Protocol.group(legacy)+"2-a03f056e").shadowedBy(privateIds),
+            "keep a different manual tablet even on the same wire slot");
+        check(!dual.match(Protocol.group(legacy)+"3-a03f056d").shadowedBy(privateIds),
+            "keep a different wire slot even when the device suffix collides");
         ExecutorService worker=Executors.newSingleThreadExecutor();
         InetAddress loopback=InetAddress.getByName("127.0.0.1");
         try(ServerSocket server=new ServerSocket(0,4,loopback)){
