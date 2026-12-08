@@ -17,6 +17,13 @@ public class SelectionTest {
             throw new AssertionError("invalid or unrelated service");
         if(Selection.storageKey(k).equals(Selection.storageKey(Protocol.newKey())))throw new AssertionError("event isolation");
         if(!Selection.storageKey(k).equals(Selection.storageKey(k)))throw new AssertionError("stable key");
+        int paired=Selection.bit(2)|Selection.bit(10), discovered=Selection.bit(1), stale=Selection.bit(5);
+        int offered=Selection.visibleSlots(paired,discovered,stale);
+        if(offered!=(paired|discovered|stale)||Selection.picked(offered,3))
+            throw new AssertionError("only real pairings or seen tablets are shown");
+        int wanted=Selection.commitVisiblePicks(Selection.ALL,offered,discovered);
+        if(!Selection.picked(wanted,3)||Selection.picked(wanted,2)||!Selection.picked(wanted,1))
+            throw new AssertionError("editing visible choices preserves default monitoring for later arrivals");
         System.out.println("PASS: all 16 discovered slots parse; only selected slots pass the polling filter; selection keys are stable and isolated by code.");
     }
 }

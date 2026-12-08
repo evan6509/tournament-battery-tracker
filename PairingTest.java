@@ -59,7 +59,8 @@ public final class PairingTest {
         check(ordered.match(Protocol.group(other)+"1-first").dashboardSlot==1&&
             ordered.match(Protocol.group(tablet)+"1-second").dashboardSlot==2,"two new tablets may report the same private wire slot");
         scanOrder[1]=null;
-        check(Pairing.dashboardSlot(other,scanOrder)==3,"new scan appends after remaining assignments");
+        check(Pairing.dashboardSlot(other,scanOrder)==1,"fill the first gap without moving the existing pairing");
+        check(Pairing.dashboardSlot(tablet,scanOrder)==2,"rescanning retains a later slot even when an earlier slot is free");
         for(int i=1;i<=16;i++)scanOrder[i]=Protocol.newKey();
         check(Pairing.dashboardSlot(tablet,scanOrder)==0,"full dashboard never overwrites pairings");
         scanOrder[6]=null;

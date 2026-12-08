@@ -476,10 +476,22 @@ public final class Main extends Activity {
         String[] tokens=savedPairings();
         return TabletNames.display(slot,p.getString(TabletNames.key(event,tokens[slot],slot),""));
     }
+    private int discoveredSlots(String event){
+        int mask=0;
+        if(watch&&event.equals(code))
+            for(Peer peer:peers.values())if(peer.present&&!peer.shadowed)mask|=Selection.bit(peer.slot);
+        return mask;
+    }
+    private int visibleSlots(String event,String[] tokens){
+        int seen=0;
+        if(watch&&event.equals(code))
+            for(Peer peer:peers.values())if(peer.data!=null&&!peer.shadowed)seen|=Selection.bit(peer.slot);
+        return Selection.visibleSlots(pairingMask(tokens),discoveredSlots(event),seen);
+    }
     private void chooseTabletToRename(){
         String event=watch?code:dashboardCode();
         String[] tokens=savedPairings();
-        int eligible=Protocol.valid(event)?Selection.ALL:pairingMask(tokens);
+        int eligible=visibleSlots(event,tokens);
         if(eligible==0){message("Pair a tablet before renaming it.");return;}
         int mask=watch?selection:p.getInt(selectionKey(event),eligible)&eligible;
         if(mask==0){message("Choose a tablet to monitor first.");return;}
@@ -523,14 +535,15 @@ public final class Main extends Activity {
         ScrollView scroll=new ScrollView(this);
         LinearLayout list=new LinearLayout(this);list.setOrientation(1);
         list.setPadding(dp(24),dp(4),dp(16),0);scroll.addView(list);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Manage pairings")
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Manage pairings ("+Integer.bitCount(pairingMask(tokens))+")")
             .setView(scroll).setPositiveButton("Done",null).create();
         for(int i=1;i<=16;i++)if(tokens[i]!=null){
             final int tablet=i;
             LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(dp(56));list.addView(row);
             String name=tabletName(current,tablet);
-            TextView nameView=text("#"+tablet+"  "+name,16);
+            boolean discovered=Selection.picked(discoveredSlots(current),tablet);
+            TextView nameView=text("#"+tablet+"  "+name+(discovered?"  •  Discovered":"  •  Paired, not seen"),16);
             row.addView(nameView,new LinearLayout.LayoutParams(0,-2,1));
             Button forget=new Button(this);
             forget.setText("Forget");forget.setAllCaps(false);
@@ -930,19 +943,21 @@ public final class Main extends Activity {
     private void chooseTablets(){
         String k=watch?code:dashboardCode();
         final String active=k;
-        int eligible=Protocol.valid(k)?Selection.ALL:pairingMask(savedPairings());
-        if(eligible==0){message("Scan a tablet QR or enter an event code first.");return;}
+        String[] tokens=savedPairings();
+        int discovered=discoveredSlots(k);
+        int eligible=visibleSlots(k,tokens);
+        if(eligible==0){message("No tablets discovered yet. Scan a tablet QR to pair it.");return;}
         final String store=selectionKey(k);
-        final int[] draft={p.getInt(store,eligible)&eligible};
+        int defaultMask=Protocol.valid(k)?Selection.ALL:pairingMask(tokens);
+        final int[] draft={p.getInt(store,defaultMask)&eligible};
         int[] options=new int[Integer.bitCount(eligible)];
         for(int i=1,j=0;i<=16;i++)if(Selection.picked(eligible,i))options[j++]=i;
         String[] names=new String[options.length];boolean[] checked=new boolean[options.length];
         for(int j=0;j<options.length;j++){
             int i=options[j];
             String label=tabletName(k,i);
-            boolean discovered=false;
-            if(k.equals(code))for(Peer peer:peers.values())if(peer.slot==i&&peer.present&&!peer.shadowed){discovered=true;break;}
-            names[j]="#"+i+"  "+label+(discovered?"  •  Discovered":"");
+            String state=Selection.picked(discovered,i)?"Discovered":tokens[i]!=null?"Paired, not seen":"Not seen";
+            names[j]="#"+i+"  "+label+"  •  "+state;
             checked[j]=Selection.picked(draft[0],i);
         }
         AlertDialog dialog=new AlertDialog.Builder(this)
@@ -953,9 +968,11 @@ public final class Main extends Activity {
             .setNeutralButton("Clear all",null)
             .setNegativeButton("Cancel",null)
             .setPositiveButton("Save picks",(d,w)->{
-                p.edit().putInt(store,draft[0]).apply();
+                // Unknown legacy slots keep their defaults, so a tablet joining later is still monitored.
+                int picked=Selection.commitVisiblePicks(p.getInt(store,defaultMask),eligible,draft[0]);
+                p.edit().putInt(store,picked).apply();
                 if(active.equals(code)&&watch){
-                    int changed=selection^draft[0];selection=draft[0];
+                    int changed=selection^picked;selection=picked;
                     for(Peer peer:peers.values())if(Selection.picked(changed,peer.slot)){
                         peer.data=null;peer.seen=0;peer.resolveAfter=0;peer.runtime.reset();
                     }
@@ -984,9 +1001,11 @@ public final class Main extends Activity {
             }
             if(selected[i]==null||peer.seen>selected[i].seen)selected[i]=peer;
         }
+        int visibleMask=visibleSlots(code,savedPairings());
         List<Integer> slots=new ArrayList<>();int online=0,low=0;
-        for(int i=1;i<=16;i++){if(!Selection.picked(selection,i))continue;slots.add(i);if(copies[i]>0){online++;if(selected[i].data.level<=20&&!selected[i].data.plugged)low++;}}
-        status.setText(slots.isEmpty()?"No tablets selected":online+" / "+slots.size()+" selected reachable • "+low+" low"+(online==0?"\n"+discoveryStatus:""));
+        for(int i=1;i<=16;i++){if(!Selection.picked(selection&visibleMask,i))continue;slots.add(i);if(copies[i]>0){online++;if(selected[i].data.level<=20&&!selected[i].data.plugged)low++;}}
+        status.setText(slots.isEmpty()?(visibleMask==0?discoveryStatus:"No tablets selected"):
+            online+" / "+slots.size()+" selected reachable • "+low+" low"+(online==0?"\n"+discoveryStatus:""));
         slots.sort(Comparator.comparingInt((Integer i)->copies[i]>1?0:selected[i]==null?4:copies[i]==0?1:selected[i].data.level<=20&&!selected[i].data.plugged?2:3).thenComparingInt(i->i));
         rows.removeAllViews();
         for(int i:slots){
