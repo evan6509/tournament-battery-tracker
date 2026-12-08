@@ -484,8 +484,10 @@ public final class Main extends Activity {
     }
     private int visibleSlots(String event,String[] tokens){
         int seen=0;
+        // Peers are only inserted on discovery and retained after loss, independently
+        // of cached readings (which Save picks clears when a selection changes).
         if(watch&&event.equals(code))
-            for(Peer peer:peers.values())if(peer.data!=null&&!peer.shadowed)seen|=Selection.bit(peer.slot);
+            for(Peer peer:peers.values())if(!peer.shadowed)seen|=Selection.bit(peer.slot);
         return Selection.visibleSlots(pairingMask(tokens),discoveredSlots(event),seen);
     }
     private void chooseTabletToRename(){
