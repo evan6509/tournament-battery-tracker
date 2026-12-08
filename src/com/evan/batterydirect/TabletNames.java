@@ -8,13 +8,13 @@ final class TabletNames {
         return "dashboard_name_event_"+Selection.storageKey(event)+"_"+slot;
     }
 
-    static String display(int slot,String reported,String override){
-        if(!override.trim().isEmpty())return override.trim();
-        if(!reported.trim().isEmpty())return reported.trim();
-        return "Tablet "+slot;
+    static String defaultName(int slot){return "Tablet "+slot;}
+
+    static String display(int slot,String override){
+        return override.trim().isEmpty()?defaultName(slot):override.trim();
     }
 
     static String withSlot(int slot,String name){
-        return name.equals("Tablet "+slot)?name:name+"  •  #"+slot;
+        return name.equals(defaultName(slot))?name:name+"  •  #"+slot;
     }
 }

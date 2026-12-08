@@ -11,6 +11,27 @@ import java.util.concurrent.*;
 public final class Reporter extends Service {
     static volatile String status="Not reporting";
     static volatile boolean qrAvailable;
+    private static boolean running;
+    private static final String APPLY="com.evan.batterydirect.APPLY_TABLET_SETTINGS";
+
+    static boolean isConfigured(SharedPreferences prefs){
+        return TabletReporting.configured(prefs.getBoolean("tablet",false),prefs.getInt("slot",0),
+            prefs.getBoolean("qr_reporter",false),prefs.getString("tablet_qr_token",""),prefs.getString("key",""));
+    }
+
+    static void ensureRunning(Context context){launch(context,false);}
+    static void applySettings(Context context){launch(context,true);}
+    private static void launch(Context context,boolean apply){
+        if((running&&!apply)||!isConfigured(context.getSharedPreferences("setup",MODE_PRIVATE)))return;
+        try{
+            Intent intent=new Intent(context,Reporter.class);
+            if(apply)intent.setAction(APPLY);
+            context.startForegroundService(intent);
+        }catch(IllegalStateException|SecurityException e){
+            // An OEM or Android policy can defer background startup. Opening the app retries.
+            status="Open the app to resume tablet monitoring";
+        }
+    }
     static final String CHANNEL="battery_direct";
     private final Handler ui=new Handler(Looper.getMainLooper());
     private NsdManager manager;
@@ -38,16 +59,22 @@ public final class Reporter extends Service {
         manager.createNotificationChannel(channel);
     }
     @Override public int onStartCommand(Intent i,int f,int id){
+        if(running&&(i==null||!APPLY.equals(i.getAction())))return START_STICKY;
         ensureChannel(getSystemService(NotificationManager.class));
-        status="Starting tablet monitoring"; startForeground(42,note());
+        status="Starting tablet monitoring";startForeground(42,note());
         reset();history.clear();reading=null;
         SharedPreferences p=getSharedPreferences("setup",MODE_PRIVATE);
+        if(!isConfigured(p)){stopSelf();return START_NOT_STICKY;}
+        String token=p.getString("tablet_qr_token","");
+        SharedPreferences.Editor migration=p.edit().remove("label");
+        if(!Protocol.valid(token)){token=Protocol.newKey();migration.putString("tablet_qr_token",token);}
+        migration.apply();
         final boolean qr=p.getBoolean("qr_reporter",false);
-        final Pairing.TabletRoute[] routes=Pairing.tabletRoutes(qr,p.getString("tablet_qr_token",""),
+        final Pairing.TabletRoute[] routes=Pairing.tabletRoutes(qr,token,
             p.getString("key",""),p.getBoolean(ALLOW_EVENT_AWAKE,false));
         final int slot=p.getInt("slot",1);
-        final String name=p.getString("label","Tablet "+slot);
-        if(routes.length==0){status="Reopen the app and start tablet reporting";stopSelf();return START_NOT_STICKY;}
+        final String name=TabletNames.defaultName(slot);
+        if(routes.length==0){stopSelf();return START_NOT_STICKY;}
         try {
             manager=getSystemService(NsdManager.class);
             final ScreenHold hold=new ScreenHold(this,()->true,()->true);
@@ -79,6 +106,7 @@ public final class Reporter extends Service {
             final String idSuffix=p.getString("id","000000");
             mainEndpoint=new Endpoint(routes[0],slot,idSuffix,true,hold);
             mainEndpoint.start();
+            running=true;
             // An existing event-code connection stays up. The inline QR adds its own
             // authenticated discovery route and never reveals the shared event key.
             if(routes.length==2){
@@ -89,8 +117,11 @@ public final class Reporter extends Service {
                     if(qrEndpoint!=null){qrEndpoint.close();qrEndpoint=null;}
                 }
             }
-        }catch(Exception e){reset();status="Could not start: "+e.getMessage();getSystemService(NotificationManager.class).notify(42,note());}
-        return START_NOT_STICKY;
+        }catch(Exception e){
+            reset();status="Could not start: "+e.getMessage();getSystemService(NotificationManager.class).notify(42,note());
+            return START_NOT_STICKY;
+        }
+        return START_STICKY;
     }
     private final class Endpoint implements NsdManager.RegistrationListener {
         private final ServerSocket socket=new ServerSocket(0,16);
@@ -127,6 +158,7 @@ public final class Reporter extends Service {
             if(socket.isClosed())return;
             if(qr)qrAvailable=false;
             if(primary){
+                running=false;
                 status="Discovery failed ("+code+"). Check Wi-Fi and restart monitoring.";
                 getSystemService(NotificationManager.class).notify(42,note());
             }
@@ -140,6 +172,7 @@ public final class Reporter extends Service {
         }
     }
     private void reset(){
+        running=false;
         if(mainEndpoint!=null){mainEndpoint.close();mainEndpoint=null;}
         if(qrEndpoint!=null){qrEndpoint.close();qrEndpoint=null;}
         qrAvailable=false;

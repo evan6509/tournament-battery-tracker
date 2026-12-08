@@ -3,17 +3,27 @@
 Install the same Android APK on your Android phone and up to 16 tournament tablets (Android 8.0+). There is no separate collector, laptop, cloud account, DNS record or IP address to enter.
 
 1. Connect the phone and tablets to the same Wi-Fi with device-to-device traffic and multicast discovery enabled. Internet is not required.
-2. On each tablet, choose **Tablet**, set a unique number from 1 to 16, and tap **Start reporting**. The pairing QR appears at the bottom of the Tablet screen. On the phone, choose **Dashboard** and use the top-right **QR icon** to scan it. Only the phone needs a camera. Then return the tablet to your scoring app.
+2. On each tablet, choose **Tablet**, set a unique number from 1 to 16, and tap **Save tablet settings**. The pairing QR appears at the bottom of the Tablet screen. On the phone, choose **Dashboard** and use the top-right **QR icon** to scan it. Only the phone needs a camera. Then return the tablet to your scoring app.
 3. Repeat for the remaining tablets. The dashboard stores each pairing, automatically starts discovery when opened, and polls while visible. Use the top-left **Menu → Manage pairings** and the tablet’s **Forget** button to remove a pairing. Scanning a different tablet for an occupied slot asks before replacing it.
-4. If tablet reporting has stopped (for example, after a reboot or app update), reopen the app in Tablet mode and tap **Start reporting**. The phone dashboard reconnects when opened without a Start button. There is no Stop control in the app. You don't need to scan again. If you change a tablet’s slot, show and scan its QR again.
+4. After the tablet number is saved once, reporting starts automatically when the app opens in Tablet mode, and resumes after a reboot (after the first unlock) or an in-place app update. The phone dashboard reconnects when opened. No need to tap Save or scan again, unless you change the tablet’s slot. If Android has force-stopped or restricted the app, reopen it to resume.
 
 ### Manual setup and picking tablets
 
-On the phone, use **Menu → Event code → New code → Save**, or enter an existing event code and save it. On each manual tablet, select **Menu → Enter event code**, enter the same 16-character code, then tap **Start reporting**. A tablet configured with an event code can still show a separate, private QR for pairing. Pairing the tablet by QR does not stop its event-code reporting. On a dashboard, a QR pairing takes precedence on that slot. On the phone, **Menu → Choose tablets → Save picks** lets you monitor only certain slots.
+On the phone, use **Menu → Event code → New code → Save**, or enter an existing event code and save it. On each manual tablet, select **Menu → Enter event code**, enter the same 16-character code, then tap **Save**. A tablet configured with an event code can still show a separate, private QR for pairing. Pairing the tablet by QR does not stop its event-code reporting. On a dashboard, a QR pairing takes precedence on that slot. On the phone, **Menu → Choose tablets → Save picks** lets you monitor only certain slots.
 
 The dashboard shows battery percentage, external power, stale readings, and recent percentage change. It highlights unplugged tablets at or below 20%, but doesn’t send background alerts or collect while the dashboard is closed.
 
 QR codes contain a private, random key for that tablet, not a URL, Wi-Fi password or IP address. Keep the codes private. Camera frames are decoded on the phone, without saving photos or sending them anywhere. Battery replies are encrypted and authenticated with the paired tablet’s key (or the shared event key in manual mode).
+
+### Use two dashboard phones
+
+On the first phone, open **Dashboard → Menu → Add a second dashboard**. On the second phone, open **Dashboard** and use the top-right QR icon to scan the first phone’s setup code, then confirm. Both dashboards can monitor the same tablets simultaneously on the same reachable LAN. No tablet needs to be re-paired. If you only use an event code, entering that same code on both dashboards also works.
+
+The QR copies the first phone’s pairings, event code (if configured), and selected slots. Importing on an already configured phone replaces its setup only after confirmation; it does not affect the first phone or the tablets. Changes to pairings or selected slots after copying are independent. Battery history and tablet nicknames are local to each phone. Keep the setup code private: it gives the second dashboard the same access as the first, including shared Stay awake controls where authorized. Either trusted dashboard can change that tablet-side setting; both see its state on their next poll.
+
+### Reset app data
+
+In either mode, open **Menu → Reset app data** and confirm **Erase app data** to return just this device to a fresh install. Pairings, event code, selections, nicknames, battery history, and app settings are erased, and the app closes. Android also resets the app’s runtime permissions. The app remains installed and nothing is erased on other devices. If you reset a reporting tablet, set it up again and re-scan its new QR on dashboards that were paired to it.
 
 ### Keep a scoring tablet’s screen awake
 
@@ -23,7 +33,7 @@ The tablet screen has no checkboxes to configure. Pause or resume Stay awake fro
 
 ### View battery history
 
-Tablets get a name from their number, such as Tablet 1, with no name entry during setup. On the dashboard, open **Menu → Rename tablets** to set a local name without changing the tablet. Existing names reported by older tablets are still used unless you override them. Unambiguous, reachable tablets show their local IP address on the card.
+Tablets get a name from their number, such as Tablet 1, with no name entry during setup. On the dashboard, open **Menu → Rename tablets** to set a local name without changing the tablet. Old tablet-side names are ignored; only intentional dashboard nicknames override the generated name. Unambiguous, reachable tablets show their local IP address on the card.
 
 On the dashboard, tap **Battery history** and select 1, 6, or 24 hours. Each selected tablet has its own battery percentage chart. The phone samples about once a minute while the dashboard or history page is open and monitoring; the phone keeps and displays its latest 24 hours of history. Solid lines link nearby readings; dashed lines mark longer gaps with no recorded readings. Drag across a chart to see the time and percentage of a recorded point. Gaps display no reading. History begins after updating and is not reconstructed from earlier readings. Open the dashboard again to resume recording after leaving the app.
 
