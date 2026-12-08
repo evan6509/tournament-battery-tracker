@@ -4,12 +4,12 @@ Install the same Android APK on your Android phone and up to 16 tournament table
 
 1. Connect the phone and tablets to the same Wi-Fi with device-to-device traffic and multicast discovery enabled. Internet is not required.
 2. On each tablet, choose **Tablet**. Reporting starts automatically and a pairing QR appears. No number to enter and no Start button. On the phone, choose **Dashboard** and scan with the top-right **QR icon**. Only the phone needs a camera.
-3. Scan the tablets in the order you want them numbered. The phone assigns **Tablet 1**, **Tablet 2**, and so on. Existing pairings keep their numbers, and rescanning a paired tablet doesn’t move it. Use **Menu → Manage pairings → Forget** to remove a pairing without renumbering others. New scans append while higher numbers are available, then fill any gaps.
+3. Scan the tablets in the order you want them numbered. The phone assigns **Tablet 1**, **Tablet 2**, and so on. Existing pairings keep their numbers, and rescanning a paired tablet doesn’t move it. Use **Menu → Manage pairings → Forget** to remove a pairing without renumbering others. New scans fill the lowest unused pairing number. A paired tablet keeps its assignment even when offline.
 4. Reporting resumes after reboot (after first unlock) or an in-place app update. If Android has force-stopped or restricted the app, reopen it. Update the dashboard phones before scanning new tablet QRs; new phones can still scan the older numbered QR format.
 
 ### Existing event-code setups and picking tablets
 
-Existing manual event-code tablets keep reporting on their previously configured slots. On the dashboard, use **Menu → Event code** to join their event. An already configured legacy tablet can change its event code in its menu, and it still shows a private QR. New tablets use QR pairing instead of manual numbers. A QR pairing takes precedence on its assigned dashboard slot. On the phone, **Menu → Choose tablets → Save picks** lets you monitor only certain slots.
+Existing manual event-code tablets keep reporting on their previously configured slots. On the dashboard, use **Menu → Event code** to join their event. An already configured legacy tablet can change its event code in its menu, and it still shows a private QR. New tablets use QR pairing instead of manual numbers. A QR pairing takes precedence on its assigned dashboard slot. On the phone, **Menu → Choose tablets → Save picks** shows saved pairings and tablets the dashboard has actually seen, not unused slot placeholders. A saved pairing with no current discovery is labeled **Paired, not seen**.
 
 The dashboard shows battery percentage, external power, stale readings, and recent percentage change. It highlights unplugged tablets at or below 20%, but doesn’t send background alerts or collect while the dashboard is closed.
 

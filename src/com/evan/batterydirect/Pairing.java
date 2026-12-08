@@ -36,15 +36,14 @@ final class Pairing {
         return new Pairing(Integer.parseInt(parts[0]), parts[1]);
     }
 
-    /** Return the current assignment, or append a new one without renumbering others. */
+    /** Return the current assignment, or fill the lowest unused number. */
     static int dashboardSlot(String token,String[] tokens) {
-        int last=0,firstFree=0;
+        int firstFree=0;
         for(int i=1;i<=16;i++){
             if(token.equals(tokens[i]))return i;
-            if(tokens[i]!=null)last=i;
-            else if(firstFree==0)firstFree=i;
+            if(tokens[i]==null&&firstFree==0)firstFree=i;
         }
-        return last<16?last+1:firstFree;
+        return firstFree;
     }
 
     private static final java.util.regex.Pattern DEVICE_ID=
