@@ -1,0 +1,9 @@
+<resources>
+    <style name="ManagerDialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_background</item>
+        <item name="android:backgroundDimAmount">0.38</item>
+        <item name="android:textColorPrimary">#142235</item>
+        <item name="android:textColorSecondary">#526479</item>
+        <item name="android:colorAccent">#126A73</item>
+    </style>
+</resources>
