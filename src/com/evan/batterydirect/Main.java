@@ -20,6 +20,8 @@ import android.net.Uri;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.InputFilter;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.*;
 import android.widget.*;
 import java.net.*;
@@ -43,7 +45,10 @@ public final class Main extends Activity {
     private ImageView tabletQrImage;
     private String renderedQrToken;
     private TextView status;
-    private static final int SURFACE=0xfff3f6fb, INK=0xff14243a, SUBTLE=0xff40556a, ACCENT=0xff126a73;
+    private static final int SURFACE=0xfff3f6fb, INK=0xff14243a, SUBTLE=0xff40556a;
+    private AccentPalette accent;
+    private Button historyButton;
+    private Button[] historyRangeButtons;
     private static final long[] RANGES={60*BatteryHistory.MINUTE,360*BatteryHistory.MINUTE,BatteryHistory.DAY};
     private LinearLayout root,rows,historyRows;
     private ScrollView dashboardScroll,historyScroll;
@@ -135,6 +140,7 @@ public final class Main extends Activity {
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);p=getSharedPreferences("setup",MODE_PRIVATE);nsd=getSystemService(NsdManager.class);
+        accent=new AccentPalette(p.getInt("accent_rgb",AccentPalette.DEFAULT));
         if(!p.contains("id"))p.edit().putString("id",UUID.randomUUID().toString().substring(0,8)).apply();
         if(state!=null)historyRange=Math.max(0,Math.min(RANGES.length-1,state.getInt("historyRange",1)));
         historyPrefs=getSharedPreferences("battery_history",MODE_PRIVATE);
@@ -149,7 +155,7 @@ public final class Main extends Activity {
         ImageButton menu=toolbarIcon(false,"Open menu");
         toolbar.addView(menu,new LinearLayout.LayoutParams(dp(48),dp(48)));
         menu.setOnClickListener(v->showMenu(menu));
-        TextView title=heading("Tournament Battery Direct",20);
+        TextView title=heading(getString(R.string.app_name),20);
         title.setPadding(dp(8),0,dp(8),0);
         toolbar.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         qrShortcut=toolbarIcon(true,"Scan tablet QR");
@@ -161,10 +167,9 @@ public final class Main extends Activity {
         dash=new RadioButton(this);dash.setId(View.generateViewId());dash.setText("Dashboard");role.addView(dash);
         tab=new RadioButton(this);tab.setId(View.generateViewId());tab.setText("Tablet");role.addView(tab);
         LinearLayout toolsBar=new LinearLayout(this);historyBar=toolsBar;root.addView(toolsBar);
-        Button historyButton=button(toolsBar,"Battery history",this::openHistory);
-        historyButton.setTextColor(ACCENT);historyButton.setTypeface(null,Typeface.BOLD);
+        historyButton=button(toolsBar,"Battery history",this::openHistory);
+        historyButton.setTypeface(null,Typeface.BOLD);
         status=text("",15);status.setPadding(dp(12),dp(10),dp(12),dp(10));status.setTextColor(INK);
-        status.setBackground(surface(0xffe2eff3,0,12));
         LinearLayout.LayoutParams statusParams=new LinearLayout.LayoutParams(-1,-2);
         statusParams.setMargins(0,dp(8),0,dp(10));root.addView(status,statusParams);
         rows=new LinearLayout(this);rows.setOrientation(1);root.addView(rows);
@@ -177,6 +182,7 @@ public final class Main extends Activity {
         tabletPairing.addView(tabletQrImage,new LinearLayout.LayoutParams(-1,dp(255)));
         root.addView(tabletPairing);
         addVersionFooter();
+        applyAccent();
         role.setOnCheckedChangeListener((g,id)->applyRole(id==tab.getId()));
         role.check(p.getBoolean("tablet",false)?tab.getId():dash.getId());
         if(state!=null&&dash.isChecked()&&state.getBoolean("showingHistory"))openHistory();
@@ -206,12 +212,33 @@ public final class Main extends Activity {
         ImageButton icon=new ImageButton(this);
         icon.setPadding(dp(12),dp(12),dp(12),dp(12));
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        icon.setImageDrawable(new ToolbarIcon(qr,qr?ACCENT:INK));
+        styleToolbarIcon(icon,qr);
         icon.setContentDescription(description);
         icon.setTooltipText(description);
-        icon.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22126a73),
-            surface(qr?0xffe2eff3:Color.TRANSPARENT,0,24),surface(Color.WHITE,0,24)));
         return icon;
+    }
+
+    private void styleToolbarIcon(ImageButton icon,boolean qr){
+        icon.setImageDrawable(new ToolbarIcon(qr,qr?accent.foreground:INK));
+        icon.setBackground(new RippleDrawable(ColorStateList.valueOf(accent.ripple),
+            surface(qr?accent.tint:Color.TRANSPARENT,0,24),surface(Color.WHITE,0,24)));
+    }
+
+    private void applyAccent(){
+        ColorStateList roleTint=new ColorStateList(
+            new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+            new int[]{accent.foreground,SUBTLE});
+        dash.setButtonTintList(roleTint);tab.setButtonTintList(roleTint);
+        historyButton.setTextColor(accent.foreground);
+        status.setBackground(surface(accent.tint,0,12));
+        styleToolbarIcon(qrShortcut,true);
+        updateRangeButtons(historyRangeButtons);
+    }
+
+    private void saveAccent(int color){
+        p.edit().putInt("accent_rgb",color).apply();
+        accent=new AccentPalette(color);
+        applyAccent();
     }
 
     private void applyRole(boolean tablet){
@@ -236,21 +263,100 @@ public final class Main extends Activity {
     private void showMenu(View anchor){
         PopupMenu menu=new PopupMenu(this,anchor,Gravity.START);
         if(tab.isChecked()){
-            if(usesLegacyEventCode())
-                menu.getMenu().add("Change legacy event code").setOnMenuItemClickListener(i->{editEventCode(true);return true;});
-            menu.getMenu().add("Retry reporting").setOnMenuItemClickListener(i->{Reporter.applySettings(this);return true;});
-            menu.getMenu().add("Notification settings").setOnMenuItemClickListener(i->{openNotificationSettings();return true;});
+            addAction(menu.getMenu(),"Retry reporting",()->Reporter.applySettings(this));
         }else{
-            menu.getMenu().add("Choose tablets").setOnMenuItemClickListener(i->{chooseTablets();return true;});
-            menu.getMenu().add("Rename tablets").setOnMenuItemClickListener(i->{chooseTabletToRename();return true;});
-            menu.getMenu().add("Manage pairings").setOnMenuItemClickListener(i->{managePairings();return true;});
-            menu.getMenu().add("Add a second dashboard").setOnMenuItemClickListener(i->{showDashboardSetup();return true;});
-            menu.getMenu().add("Event code").setOnMenuItemClickListener(i->{editEventCode(false);return true;});
+            addAction(menu.getMenu(),"Choose tablets",this::chooseTablets);
+            addAction(menu.getMenu(),"Manage pairings",this::managePairings);
+            addAction(menu.getMenu(),"Add another dashboard",this::showDashboardSetup);
         }
-        menu.getMenu().add(updateBusy?"Checking or downloading…":"Check for updates").setEnabled(!updateBusy)
-            .setOnMenuItemClickListener(i->{checkUpdates();return true;});
-        menu.getMenu().add("Reset app data").setOnMenuItemClickListener(i->{confirmReset();return true;});
+        addAction(menu.getMenu(),updateBusy?"Checking or downloading…":"Check for updates",this::checkUpdates)
+            .setEnabled(!updateBusy);
+        addAction(menu.getMenu(),"Settings",this::showSettings);
         menu.show();
+    }
+
+    private MenuItem addAction(Menu menu,String label,Runnable action){
+        return menu.add(label).setOnMenuItemClickListener(i->{action.run();return true;});
+    }
+
+    private void showSettings(){
+        List<String> labels=new ArrayList<>();
+        List<Runnable> actions=new ArrayList<>();
+        labels.add("Accent color  "+AccentPalette.hex(accent.selected));actions.add(this::chooseAccent);
+        if(tab.isChecked()){
+            labels.add("Notification settings");actions.add(this::openNotificationSettings);
+            if(usesLegacyEventCode()){
+                labels.add("Change legacy event code");actions.add(()->editEventCode(true));
+            }
+        }else{
+            labels.add("Rename tablets");actions.add(this::chooseTabletToRename);
+            labels.add("Event code");actions.add(()->editEventCode(false));
+        }
+        labels.add("Reset app data");actions.add(this::confirmReset);
+        new AlertDialog.Builder(this).setTitle("Settings").setNegativeButton("Close",null)
+            .setItems(labels.toArray(new String[0]),(d,w)->actions.get(w).run()).show();
+    }
+
+    private void chooseAccent(){
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout content=pageContent();
+        content.setPadding(dp(24),dp(8),dp(24),dp(8));scroll.addView(content);
+        TextView preview=heading("Accent preview",16);
+        preview.setPadding(dp(12),dp(12),dp(12),dp(12));content.addView(preview);
+        EditText hex=new EditText(this);
+        hex.setHint("Hex color, e.g. #3366FF");hex.setContentDescription("Hex color");
+        hex.setSingleLine(true);hex.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        hex.setFilters(new InputFilter[]{new InputFilter.LengthFilter(7)});
+        hex.setText(AccentPalette.hex(accent.selected));content.addView(hex);
+        int[] shifts={16,8,0};String[] names={"Red","Green","Blue"};
+        SeekBar[] sliders=new SeekBar[3];TextView[] labels=new TextView[3];
+        for(int i=0;i<3;i++){
+            labels[i]=text("",14);content.addView(labels[i]);
+            sliders[i]=new SeekBar(this);sliders[i].setMax(255);sliders[i].setContentDescription(names[i]);
+            content.addView(sliders[i],new LinearLayout.LayoutParams(-1,dp(40)));
+        }
+        boolean[] updating={false};
+        java.util.function.IntConsumer syncPreview=color->{
+            updating[0]=true;
+            AccentPalette sample=new AccentPalette(color);
+            preview.setTextColor(sample.foreground);preview.setBackground(surface(sample.tint,0,12));
+            for(int i=0;i<3;i++){
+                int value=(color >>> shifts[i]) & 255;
+                labels[i].setText(names[i]+"  "+value);sliders[i].setProgress(value);
+            }
+            updating[0]=false;
+        };
+        syncPreview.accept(accent.selected);
+        hex.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){
+                Integer color=AccentPalette.parse(s.toString());
+                if(!updating[0]&&color!=null){hex.setError(null);syncPreview.accept(color);}
+            }
+            public void afterTextChanged(Editable s){}
+        });
+        for(SeekBar slider:sliders)slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onStartTrackingTouch(SeekBar bar){}
+            public void onStopTrackingTouch(SeekBar bar){}
+            public void onProgressChanged(SeekBar bar,int value,boolean fromUser){
+                if(!fromUser||updating[0])return;
+                int color=0xff000000;
+                for(int i=0;i<3;i++)color|=sliders[i].getProgress()<<shifts[i];
+                hex.setText(AccentPalette.hex(color));
+            }
+        });
+        content.setFocusableInTouchMode(true);content.requestFocus();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Accent color").setView(scroll)
+            .setNeutralButton("Default",null).setNegativeButton("Cancel",null)
+            .setPositiveButton("Save",null).create();
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->hex.setText(AccentPalette.hex(AccentPalette.DEFAULT)));
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            Integer color=AccentPalette.parse(hex.getText().toString());
+            if(color==null){hex.setError("Enter six hex digits, like #3366FF.");return;}
+            saveAccent(color);dialog.dismiss();
+        });
     }
 
     private void confirmReset(){
@@ -267,7 +373,7 @@ public final class Main extends Activity {
                 try{
                     if(manager!=null&&manager.clearApplicationUserData())return;
                 }catch(SecurityException ignored){}
-                message("Could not reset app data. Use Android Settings → Apps → Tournament Battery Direct → Storage.");
+                message("Could not reset app data. Use Android Settings → Apps → Tablet Manager → Storage.");
             }).create();
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(0xff9b3416));
         dialog.show();
@@ -341,7 +447,7 @@ public final class Main extends Activity {
         catch(ActivityNotFoundException | SecurityException e){
             try{startActivity(appSettings);}
             catch(ActivityNotFoundException | SecurityException fallback){
-                message("Open Android Settings → Apps → Tournament Battery Direct → Notifications.");
+                message("Open Android Settings → Apps → Tablet Manager → Notifications.");
             }
         }
     }
@@ -400,7 +506,7 @@ public final class Main extends Activity {
             qr.setContentDescription("Private dashboard setup QR code");
             content.addView(qr,new LinearLayout.LayoutParams(-1,dp(280)));
             content.addView(text("Only show this to someone you trust. It copies your pairings and any event code, including access to Stay awake controls where allowed.",14));
-            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Add a second dashboard")
+            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Add another dashboard")
                 .setView(scroll).setPositiveButton("Done",null).create();
             dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
             dialog.show();
@@ -450,7 +556,7 @@ public final class Main extends Activity {
         int eligible=Protocol.valid(k)?Selection.ALL:pairingMask(tokens);
         selection=p.getInt(selectionKey(k),eligible)&eligible;
         if(eligible==0){
-            rows.removeAllViews();status.setText("Scan a tablet QR, or enter an event code from the menu.");
+            rows.removeAllViews();status.setText("Scan a tablet QR, or enter an event code in Settings.");
             return;
         }
         watch=true;begin();show();
@@ -747,7 +853,7 @@ public final class Main extends Activity {
         TextView caption=text("Battery percentage over time for selected tablets.",15);
         caption.setTextColor(SUBTLE);caption.setPadding(0,dp(4),0,dp(8));page.addView(caption);
         LinearLayout ranges=new LinearLayout(this);page.addView(ranges);
-        Button[] rangeButtons=new Button[3];
+        Button[] rangeButtons=new Button[3];historyRangeButtons=rangeButtons;
         String[] labels={"1 hour","6 hours","24 hours"};
         for(int i=0;i<labels.length;i++){
             final int range=i;
@@ -766,7 +872,7 @@ public final class Main extends Activity {
             boolean active=i==historyRange;
             buttons[i].setEnabled(!active);
             buttons[i].setSelected(active);
-            buttons[i].setTextColor(active?ACCENT:INK);
+            buttons[i].setTextColor(active?accent.foreground:INK);
             buttons[i].setTypeface(null,active?Typeface.BOLD:Typeface.NORMAL);
         }
     }
@@ -934,7 +1040,7 @@ public final class Main extends Activity {
         if(updateBusy)return;
         if(!getPackageManager().canRequestPackageInstalls()){
             new AlertDialog.Builder(this).setTitle("Allow app updates")
-                .setMessage("In Android settings, allow Tournament Battery Direct to install unknown apps. Then return here and open Menu → Check for updates → Install.")
+                .setMessage("In Android settings, allow Tablet Manager to install unknown apps. Then return here and open Menu → Check for updates → Install.")
                 .setPositiveButton("Open settings",(d,w)->{
                     try{startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}
                     catch(RuntimeException e){updateError(e);}

@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Tablet Manager</string>
+    <color name="launcher_background">#103346</color>
+</resources>

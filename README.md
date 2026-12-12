@@ -1,4 +1,4 @@
-# Tournament Battery Direct
+# Tablet Manager
 
 Install the same Android APK on your Android phone and up to 16 tournament tablets (Android 8.0+). There is no separate collector, laptop, cloud account, DNS record or IP address to enter.
 
@@ -9,21 +9,25 @@ Install the same Android APK on your Android phone and up to 16 tournament table
 
 ### Existing event-code setups and picking tablets
 
-Existing manual event-code tablets keep reporting on their previously configured slots. On the dashboard, use **Menu → Event code** to join their event. An already configured legacy tablet can change its event code in its menu, and it still shows a private QR. New tablets use QR pairing instead of manual numbers. A QR pairing takes precedence on its assigned dashboard slot. On the phone, **Menu → Choose tablets → Save picks** shows saved pairings and tablets the dashboard has actually seen, not unused slot placeholders. A saved pairing with no current discovery is labeled **Paired, not seen**.
+Existing manual event-code tablets keep reporting on their previously configured slots. On the dashboard, use **Menu → Settings → Event code** to join their event. An already configured legacy tablet can use **Menu → Settings → Change legacy event code**, and it still shows a private QR. New tablets use QR pairing instead of manual numbers. A QR pairing takes precedence on its assigned dashboard slot. On the phone, **Menu → Choose tablets → Save picks** shows saved pairings and tablets the dashboard has actually seen, not unused slot placeholders. A saved pairing with no current discovery is labeled **Paired, not seen**.
 
 The dashboard shows battery percentage, external power, stale readings, and recent percentage change. It highlights unplugged tablets at or below 20%, but doesn’t send background alerts or collect while the dashboard is closed.
 
 QR codes contain a private, random key for that tablet, not a URL, Wi-Fi password or IP address. Keep the codes private. Camera frames are decoded on the phone, without saving photos or sending them anywhere. Battery replies are encrypted and authenticated with the paired tablet’s key (or the shared event key in manual mode).
 
-### Use two dashboard phones
+### Add another dashboard phone
 
-On the first phone, open **Dashboard → Menu → Add a second dashboard**. On the second phone, open **Dashboard** and use the top-right QR icon to scan the first phone’s setup code, then confirm. Both dashboards can monitor the same tablets simultaneously on the same reachable LAN. No tablet needs to be re-paired. If you only use an event code, entering that same code on both dashboards also works.
+On the first phone, open **Dashboard → Menu → Add another dashboard**. On the second phone, open **Dashboard** and use the top-right QR icon to scan the first phone’s setup code, then confirm. Both dashboards can monitor the same tablets simultaneously on the same reachable LAN. No tablet needs to be re-paired. If you only use an event code, entering that same code on both dashboards also works.
 
 The QR copies the first phone’s pairings, event code (if configured), and selected slots. Importing on an already configured phone replaces its setup only after confirmation; it does not affect the first phone or the tablets. Changes to pairings or selected slots after copying are independent. Battery history and tablet nicknames are local to each phone. Keep the setup code private: it gives the second dashboard the same access as the first, including shared Stay awake controls where authorized. Either trusted dashboard can change that tablet-side setting; both see its state on their next poll.
 
+### Appearance and settings
+
+To change this device’s accent, open **Menu → Settings → Accent color**. Use the RGB sliders or enter a six-digit hex color. The battery warning colors do not change.
+
 ### Reset app data
 
-In either mode, open **Menu → Reset app data** and confirm **Erase app data** to return just this device to a fresh install. Pairings, event code, selections, nicknames, battery history, and app settings are erased, and the app closes. Android also resets the app’s runtime permissions. The app remains installed and nothing is erased on other devices. If you reset a reporting tablet, set it up again and re-scan its new QR on dashboards that were paired to it.
+In either mode, open **Menu → Settings → Reset app data** and confirm **Erase app data** to return just this device to a fresh install. Pairings, event code, selections, nicknames, battery history, and app settings are erased, and the app closes. Android also resets the app’s runtime permissions. The app remains installed and nothing is erased on other devices. If you reset a reporting tablet, set it up again and re-scan its new QR on dashboards that were paired to it.
 
 ### Keep a scoring tablet’s screen awake
 
@@ -33,7 +37,7 @@ The tablet screen has no checkboxes to configure. Pause or resume Stay awake fro
 
 ### View battery history
 
-Tablets get a name from their number, such as Tablet 1, with no name entry during setup. On the dashboard, open **Menu → Rename tablets** to set a local name without changing the tablet. Old tablet-side names are ignored; only intentional dashboard nicknames override the generated name. Unambiguous, reachable tablets show their local IP address and whether they’re reporting over Wi-Fi or Ethernet. An older tablet app can still report battery data, but its network type will be unknown until it’s updated.
+Tablets get a name from their number, such as Tablet 1, with no name entry during setup. On the dashboard, open **Menu → Settings → Rename tablets** to set a local name without changing the tablet. Old tablet-side names are ignored; only intentional dashboard nicknames override the generated name. Unambiguous, reachable tablets show their local IP address and whether they’re reporting over Wi-Fi or Ethernet. An older tablet app can still report battery data, but its network type will be unknown until it’s updated.
 
 On the dashboard, tap **Battery history** and select 1, 6, or 24 hours. Each selected tablet has its own battery percentage chart. The phone samples about once a minute while the dashboard or history page is open and monitoring; the phone keeps and displays its latest 24 hours of history. Solid lines link nearby readings; dashed lines mark longer gaps with no recorded readings. Drag across a chart to see the time and percentage of a recorded point. Gaps display no reading. History begins after updating and is not reconstructed from earlier readings. Open the dashboard again to resume recording after leaving the app.
 
@@ -45,7 +49,7 @@ If v0.3.2 or v0.3.3 rejects an update on Android 9 or 10 with “APK version or 
 
 ### Hide the tablet monitoring notification
 
-On a tablet, tap **Menu → Notification settings** and turn off notifications for Tournament Battery Direct (Android 13+) or the **Tablet monitoring** category if available on older Android versions. You can also find these controls in Android Settings → Apps → Tournament Battery Direct → Notifications. The app does not prompt to enable notifications when reporting starts. Android still requires the service to supply a notification; turning off its visibility in Android settings is separate from stopping the service. On Android 13 and newer, Android can still list it under **Active apps**. Do not tap **Stop** there if you want monitoring and Stay awake to continue.
+On a tablet, tap **Menu → Settings → Notification settings** and turn off notifications for Tablet Manager (Android 13+) or the **Tablet monitoring** category if available on older Android versions. You can also find these controls in Android Settings → Apps → Tablet Manager → Notifications. The app does not prompt to enable notifications when reporting starts. Android still requires the service to supply a notification; turning off its visibility in Android settings is separate from stopping the service. On Android 13 and newer, Android can still list it under **Active apps**. Do not tap **Stop** there if you want monitoring and Stay awake to continue.
 
 ## Before tournament day
 

@@ -9,8 +9,10 @@ qr_jar="$(bash scripts/qr-dependency.sh)"
 mkdir -p build
 rm -rf build/classes build/dex
 mkdir -p build/classes build/dex
-"$BUILD_TOOLS/aapt2" link -o build/base.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml
-javac --release 8 -classpath "$ANDROID_JAR:$qr_jar" -d build/classes $(find src -name '*.java' | sort)
+"$BUILD_TOOLS/aapt2" compile --dir res -o build/resources.zip
+"$BUILD_TOOLS/aapt2" link -o build/base.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml \
+    --java build/generated build/resources.zip
+javac --release 8 -classpath "$ANDROID_JAR:$qr_jar" -d build/classes $(find src build/generated -name '*.java' | sort)
 # javac reads the verified JAR. Stage its bytecode alongside our compiled classes
 # so D8 only receives class files, not a cached archive path.
 unzip -q "$qr_jar" 'com/google/zxing/*.class' -d build/classes
