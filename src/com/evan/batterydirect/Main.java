@@ -82,6 +82,7 @@ public final class Main extends Activity {
         final int slot,wireSlot;
         final Pairing.Match route;
         boolean shadowed;
+        int transport=AwakeProtocol.UNKNOWN;
         InetAddress address;
         int port;
         boolean busy, present=true;
@@ -672,7 +673,7 @@ public final class Main extends Activity {
                     peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;return;
                 }
                 if(result!=null && peer.present && result.reading.slot==peer.wireSlot){
-                    peer.data=result.reading;peer.seen=receivedAt;peer.awakeState=result.state;
+                    peer.data=result.reading;peer.seen=receivedAt;peer.awakeState=result.state;peer.transport=result.transport;
                     peer.legacy=result.state==AwakeProtocol.UNSUPPORTED;
                     peer.runtime.record(receivedAt,peer.data.level,peer.data.plugged);
                     long wallTime=System.currentTimeMillis();
@@ -1031,7 +1032,7 @@ public final class Main extends Activity {
                 String estimate=BatteryRuntime.label(peer.runtime.minutesLeft(now,copies[i]==1));
                 if(!estimate.isEmpty())suffix+="\n"+estimate;
                 if(copies[i]==1&&peer.present&&peer.address!=null)
-                    suffix+="\nIP: "+peer.address.getHostAddress();
+                    suffix+="\n"+AwakeProtocol.transportLabel(peer.transport)+" • IP: "+peer.address.getHostAddress();
                 AgeLabel age=new AgeLabel(detail,peer.seen,prefix,suffix);
                 ageLabels.add(age);age.update(now);
             }

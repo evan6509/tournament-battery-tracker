@@ -2,7 +2,7 @@
 
 Install the same Android APK on your Android phone and up to 16 tournament tablets (Android 8.0+). There is no separate collector, laptop, cloud account, DNS record or IP address to enter.
 
-1. Connect the phone and tablets to the same Wi-Fi with device-to-device traffic and multicast discovery enabled. Internet is not required.
+1. Connect the phone and tablets to the same local network with device-to-device traffic and multicast discovery enabled (Wi-Fi or Ethernet). Internet is not required.
 2. On each tablet, choose **Tablet**. Reporting starts automatically and a pairing QR appears. No number to enter and no Start button. On the phone, choose **Dashboard** and scan with the top-right **QR icon**. Only the phone needs a camera.
 3. Scan the tablets in the order you want them numbered. The phone assigns **Tablet 1**, **Tablet 2**, and so on. Existing pairings keep their numbers, and rescanning a paired tablet doesn’t move it. Use **Menu → Manage pairings → Forget** to remove a pairing without renumbering others. New scans fill the lowest unused pairing number. A paired tablet keeps its assignment even when offline.
 4. Reporting resumes after reboot (after first unlock) or an in-place app update. If Android has force-stopped or restricted the app, reopen it. Update the dashboard phones before scanning new tablet QRs; new phones can still scan the older numbered QR format.
@@ -33,7 +33,7 @@ The tablet screen has no checkboxes to configure. Pause or resume Stay awake fro
 
 ### View battery history
 
-Tablets get a name from their number, such as Tablet 1, with no name entry during setup. On the dashboard, open **Menu → Rename tablets** to set a local name without changing the tablet. Old tablet-side names are ignored; only intentional dashboard nicknames override the generated name. Unambiguous, reachable tablets show their local IP address on the card.
+Tablets get a name from their number, such as Tablet 1, with no name entry during setup. On the dashboard, open **Menu → Rename tablets** to set a local name without changing the tablet. Old tablet-side names are ignored; only intentional dashboard nicknames override the generated name. Unambiguous, reachable tablets show their local IP address and whether they’re reporting over Wi-Fi or Ethernet. An older tablet app can still report battery data, but its network type will be unknown until it’s updated.
 
 On the dashboard, tap **Battery history** and select 1, 6, or 24 hours. Each selected tablet has its own battery percentage chart. The phone samples about once a minute while the dashboard or history page is open and monitoring; the phone keeps and displays its latest 24 hours of history. Solid lines link nearby readings; dashed lines mark longer gaps with no recorded readings. Drag across a chart to see the time and percentage of a recorded point. Gaps display no reading. History begins after updating and is not reconstructed from earlier readings. Open the dashboard again to resume recording after leaving the app.
 
