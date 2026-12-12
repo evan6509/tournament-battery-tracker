@@ -176,10 +176,26 @@ public final class Main extends Activity {
         tabletQrImage=new ImageView(this);tabletQrImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
         tabletPairing.addView(tabletQrImage,new LinearLayout.LayoutParams(-1,dp(255)));
         root.addView(tabletPairing);
+        addVersionFooter();
         role.setOnCheckedChangeListener((g,id)->applyRole(id==tab.getId()));
         role.check(p.getBoolean("tablet",false)?tab.getId():dash.getId());
         if(state!=null&&dash.isChecked()&&state.getBoolean("showingHistory"))openHistory();
     }
+
+    private void addVersionFooter(){
+        String version;
+        try{version=Updates.installed(this);}
+        catch(Exception e){return;}
+        if(version==null||version.trim().isEmpty())return;
+        // Fill unused space on short pages, but keep the footer after all scrollable content.
+        root.addView(new Space(this),new LinearLayout.LayoutParams(-1,0,1));
+        TextView footer=text("Version "+version,12);
+        footer.setTextColor(SUBTLE);
+        footer.setGravity(Gravity.RIGHT);
+        footer.setPadding(0,dp(16),0,0);
+        root.addView(footer,new LinearLayout.LayoutParams(-1,-2));
+    }
+
     @Override protected void onSaveInstanceState(Bundle state){
         super.onSaveInstanceState(state);
         state.putBoolean("showingHistory",showingHistory);
