@@ -1318,7 +1318,9 @@ public final class Main extends Activity {
             online==0?discoveryStatus:"";
         status.setVisibility(info.isEmpty()?View.GONE:View.VISIBLE);
         status.setText(info);
-        slots.sort(Comparator.comparingInt((Integer i)->copies[i]>1?0:selected[i]==null?4:copies[i]==0?1:selected[i].data.level<=20&&!selected[i].data.plugged?2:3).thenComparingInt(i->i));
+        // Use the same freshness rule as the summary. A cached level must not outrank a live reading.
+        slots.sort(Comparator.comparingInt((Integer i)->copies[i]==0?Integer.MAX_VALUE:selected[i].data.level)
+            .thenComparingInt(i->i));
         rows.removeAllViews();
         // Keep reading order stable on phones and use two columns on wider screens.
         boolean wide=getResources().getConfiguration().screenWidthDp>=680 &&
