@@ -65,6 +65,7 @@ final class FieldUi {
     TextView metric(LinearLayout bar,String name){
         LinearLayout col=column();col.setGravity(Gravity.CENTER_HORIZONTAL);
         TextView value=heading("0",25);
+        value.setGravity(Gravity.CENTER);
         if(Build.VERSION.SDK_INT>=28)value.setAccessibilityHeading(false);
         value.setFontFeatureSettings("tnum");
         TextView caption=label(name,13,SUBTLE);
