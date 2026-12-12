@@ -141,6 +141,7 @@ public final class Main extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);p=getSharedPreferences("setup",MODE_PRIVATE);nsd=getSystemService(NsdManager.class);
         accent=new AccentPalette(p.getInt("accent_rgb",AccentPalette.DEFAULT));
+        LauncherIcons.apply(this,launcherPreset(accent.selected,p.getBoolean("match_launcher_accent",true)));
         if(!p.contains("id"))p.edit().putString("id",UUID.randomUUID().toString().substring(0,8)).apply();
         if(state!=null)historyRange=Math.max(0,Math.min(RANGES.length-1,state.getInt("historyRange",1)));
         historyPrefs=getSharedPreferences("battery_history",MODE_PRIVATE);
@@ -235,11 +236,17 @@ public final class Main extends Activity {
         updateRangeButtons(historyRangeButtons);
     }
 
-    private void saveAccent(int color){
-        p.edit().putInt("accent_rgb",color).apply();
+    private static LauncherPalette launcherPreset(int color,boolean match){
+        return match?LauncherPalette.closest(color):LauncherPalette.TEAL;
+    }
+
+    private void saveAccent(int color,boolean match){
+        p.edit().putInt("accent_rgb",color).putBoolean("match_launcher_accent",match).apply();
         accent=new AccentPalette(color);
         applyAccent();
         if(dash.isChecked())show();
+        if(!LauncherIcons.apply(this,launcherPreset(color,match)))
+            message("Accent saved. The launcher icon couldn’t be changed.");
     }
 
     private void applyRole(boolean tablet){
@@ -316,9 +323,34 @@ public final class Main extends Activity {
             sliders[i]=new SeekBar(this);sliders[i].setMax(255);sliders[i].setContentDescription(names[i]);
             content.addView(sliders[i],new LinearLayout.LayoutParams(-1,dp(40)));
         }
+        Switch matchIcon=new Switch(this);
+        matchIcon.setText("Match launcher icon");matchIcon.setMinHeight(dp(48));
+        matchIcon.setChecked(p.getBoolean("match_launcher_accent",true));content.addView(matchIcon);
+        LinearLayout iconRow=new LinearLayout(this);iconRow.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView iconPreview=new ImageView(this);
+        iconPreview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        iconRow.addView(iconPreview,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        TextView iconLabel=text("",15);
+        iconLabel.setPadding(dp(10),0,0,0);iconRow.addView(iconLabel,new LinearLayout.LayoutParams(0,-2,1));
+        content.addView(iconRow);
+        TextView iconNote=text("Updates the app drawer icon. Some launchers may ask you to add the home-screen icon again.",13);
+        iconNote.setTextColor(SUBTLE);iconNote.setPadding(0,dp(4),0,0);content.addView(iconNote);
+        LauncherPalette[] shownIcon={null};
+        java.util.function.IntConsumer syncIcon=color->{
+            LauncherPalette preset=launcherPreset(color,matchIcon.isChecked());
+            if(shownIcon[0]==preset)return;
+            shownIcon[0]=preset;
+            iconPreview.setImageResource(LauncherIcons.icon(preset));
+            iconLabel.setText("Launcher icon: "+preset.label);
+        };
+        matchIcon.setOnCheckedChangeListener((v,match)->{
+            Integer entered=AccentPalette.parse(hex.getText().toString());
+            syncIcon.accept(entered!=null?entered:accent.selected);
+        });
         boolean[] updating={false};
         java.util.function.IntConsumer syncPreview=color->{
             updating[0]=true;
+            syncIcon.accept(color);
             AccentPalette sample=new AccentPalette(color);
             preview.setTextColor(sample.foreground);preview.setBackground(surface(sample.tint,0,12));
             for(int i=0;i<3;i++){
@@ -356,7 +388,7 @@ public final class Main extends Activity {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             Integer color=AccentPalette.parse(hex.getText().toString());
             if(color==null){hex.setError("Enter six hex digits, like #3366FF.");return;}
-            saveAccent(color);dialog.dismiss();
+            saveAccent(color,matchIcon.isChecked());dialog.dismiss();
         });
     }
 
