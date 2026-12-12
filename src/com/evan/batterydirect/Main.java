@@ -239,6 +239,7 @@ public final class Main extends Activity {
         p.edit().putInt("accent_rgb",color).apply();
         accent=new AccentPalette(color);
         applyAccent();
+        if(dash.isChecked())show();
     }
 
     private void applyRole(boolean tablet){
@@ -957,7 +958,7 @@ public final class Main extends Activity {
             BatteryHistory.Point last=points.get(points.size()-1);
             TextView reading=text(last.percent+"% last recorded at "+clock.format(new Date(last.time)),14);
             reading.setTextColor(SUBTLE);card.addView(reading);
-            BatteryPlot plot=new BatteryPlot(this,points,start,end,reading);
+            BatteryPlot plot=new BatteryPlot(this,points,start,end,reading,accent.foreground);
             historyPlots.add(plot);
             card.addView(plot,new LinearLayout.LayoutParams(-1,dp(148)));
         }
@@ -1171,6 +1172,12 @@ public final class Main extends Activity {
                     continue;
                 }
                 Switch awake=new Switch(this);
+                awake.setThumbTintList(new ColorStateList(
+                    new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_checked},new int[]{}},
+                    new int[]{0xffa9b5c0,accent.foreground,Color.WHITE}));
+                awake.setTrackTintList(new ColorStateList(
+                    new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_checked},new int[]{}},
+                    new int[]{0xffbdc8d1,(accent.foreground & 0xffffff)|0x99000000,0xff75869a}));
                 awake.setText(peer.awakeSending?"Stay awake (waiting for tablet)":"Stay awake");
                 awake.setChecked(peer.awakeState==AwakeProtocol.ON);
                 awake.setEnabled(copies[i]==1&&peer.present&&peer.address!=null&&!peer.awakeSending);

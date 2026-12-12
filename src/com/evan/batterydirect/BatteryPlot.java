@@ -22,14 +22,14 @@ final class BatteryPlot extends View {
     private final TextView reading;
     private final String lastReading;
     private final java.text.DateFormat clock;
-    private final int touchSlop;
+    private final int touchSlop,accent;
     private float plotLeft,plotRight,downX,downY;
     private long cursorTime;
     private BatteryHistory.Point cursorPoint;
     private boolean touching,horizontal,active;
 
-    BatteryPlot(Context c,List<BatteryHistory.Point> samples,long start,long end,TextView reading){
-        super(c);
+    BatteryPlot(Context c,List<BatteryHistory.Point> samples,long start,long end,TextView reading,int accent){
+        super(c);this.accent=accent;
         points=new ArrayList<>(samples);
         this.start=start;this.end=end;
         density=getResources().getDisplayMetrics().density;
@@ -70,7 +70,7 @@ final class BatteryPlot extends View {
             if(i!=1||(paint.measureText(ticks[0])+paint.measureText(ticks[1])+paint.measureText(ticks[2])+20*density<span))
                 canvas.drawText(ticks[i],left+span*i/2,tickY,paint);
         }
-        paint.setColor(0xff126a73);paint.setStrokeWidth(2.6f*density);paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setColor(accent);paint.setStrokeWidth(2.6f*density);paint.setStrokeCap(Paint.Cap.ROUND);
         BatteryHistory.Point previous=null;
         float lastX=0,lastY=0;
         for(BatteryHistory.Point p:points){
@@ -103,7 +103,7 @@ final class BatteryPlot extends View {
             if(cursorPoint!=null){
                 float y=bottom-height*cursorPoint.percent/100f;
                 paint.setColor(0xffffffff);canvas.drawCircle(x,y,6*density,paint);
-                paint.setColor(0xff126a73);canvas.drawCircle(x,y,4*density,paint);
+                paint.setColor(accent);canvas.drawCircle(x,y,4*density,paint);
             }
         }
     }
@@ -156,13 +156,13 @@ final class BatteryPlot extends View {
         float dx=x2-x1,dy=y2-y1,length=(float)Math.hypot(dx,dy);
         if(length==0)return;
         int count=Math.max(1,(int)Math.ceil(length/(9*density)));
-        paint.setColor(0xff5c8f96);
+        paint.setColor(accent);
         paint.setStrokeCap(Paint.Cap.BUTT);
         for(int i=0;i<count;i++){
             float from=(i+0.2f)/count,to=(i+0.8f)/count;
             canvas.drawLine(x1+dx*from,y1+dy*from,x1+dx*to,y1+dy*to,paint);
         }
         paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setColor(0xff126a73);
+        paint.setColor(accent);
     }
 }
