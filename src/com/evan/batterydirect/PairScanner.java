@@ -5,6 +5,11 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.view.View;
+import android.widget.FrameLayout;
 import android.hardware.Camera;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -32,8 +37,13 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
-        LinearLayout view = new LinearLayout(this);
-        view.setOrientation(LinearLayout.VERTICAL);
+        FieldUi ui = new FieldUi(this);
+        AccentPalette accent = new AccentPalette(getSharedPreferences("setup", MODE_PRIVATE)
+                .getInt("accent_rgb", AccentPalette.DEFAULT));
+        LinearLayout view = ui.column();
+        view.setBackgroundColor(FieldUi.INK);
+        getWindow().setStatusBarColor(FieldUi.INK);
+        getWindow().setNavigationBarColor(FieldUi.INK);
         if (android.os.Build.VERSION.SDK_INT >= 35)
             view.setOnApplyWindowInsetsListener((v, in) -> {
                 android.graphics.Insets bars = in.getInsets(android.view.WindowInsets.Type.systemBars() |
@@ -41,19 +51,53 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
                 return in;
             });
-        hint = new TextView(this);
-        hint.setText("Scan a tablet pairing QR or another phone’s dashboard setup QR.");
-        hint.setGravity(Gravity.CENTER);
-        int pad = Math.round(16 * getResources().getDisplayMetrics().density);
-        hint.setPadding(pad, pad, pad, pad);
-        view.addView(hint);
-        SurfaceView preview = new SurfaceView(this);
-        preview.getHolder().addCallback(this);
-        view.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout toolbar = ui.row();
+        toolbar.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6));
+        TextView title = ui.heading("Scan a code", 22);
+        title.setTextColor(Color.WHITE);
+        toolbar.addView(title, ui.flex());
         Button cancel = new Button(this);
         cancel.setText("Cancel");
+        ui.button(cancel, 0xff283a50, Color.WHITE, 0, accent);
         cancel.setOnClickListener(v -> finish());
-        view.addView(cancel);
+        toolbar.addView(cancel);
+        view.addView(toolbar);
+
+        FrameLayout finder = new FrameLayout(this);
+        SurfaceView preview = new SurfaceView(this);
+        preview.getHolder().addCallback(this);
+        finder.addView(preview, new FrameLayout.LayoutParams(-1,-1));
+        // A visual guide only. The decoder still sees every pixel of each frame.
+        View guide = new View(this) {
+            private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas canvas) {
+                float size = Math.min(getWidth(), getHeight()) * .76f;
+                float left = (getWidth()-size)/2, top = (getHeight()-size)/2;
+                float right = left+size, bottom = top+size;
+                ink.setColor(0x90071321);
+                canvas.drawRect(0,0,getWidth(),top,ink);
+                canvas.drawRect(0,bottom,getWidth(),getHeight(),ink);
+                canvas.drawRect(0,top,left,bottom,ink);
+                canvas.drawRect(right,top,getWidth(),bottom,ink);
+                ink.setStrokeWidth(ui.dp(4));ink.setStrokeCap(Paint.Cap.ROUND);
+                ink.setColor(Color.WHITE);
+                canvas.save();
+                for (int n=0;n<4;n++) {
+                    canvas.drawLine(left,top,left+size*.12f,top,ink);
+                    canvas.drawLine(left,top,left,top+size*.12f,ink);
+                    canvas.rotate(90,getWidth()/2f,getHeight()/2f);
+                }
+                canvas.restore();
+            }
+        };
+        guide.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        finder.addView(guide, new FrameLayout.LayoutParams(-1,-1));
+        view.addView(finder, new LinearLayout.LayoutParams(-1, 0, 1));
+        hint = ui.label("Center a tablet pairing code or dashboard setup code in the frame.",16,Color.WHITE);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(ui.dp(20),ui.dp(16),ui.dp(20),ui.dp(16));
+        hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        view.addView(hint);
         setContentView(view);
     }
 

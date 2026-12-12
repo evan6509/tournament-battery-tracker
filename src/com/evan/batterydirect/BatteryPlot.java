@@ -3,6 +3,9 @@ package com.evan.batterydirect;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
 import android.text.format.DateFormat;
 import android.util.TypedValue;
 import android.view.View;
@@ -16,6 +19,9 @@ import java.util.List;
 final class BatteryPlot extends View {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final List<BatteryHistory.Point> points;
+    private final Paint wash=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path area=new Path();
+    private float shadedBottom=-1;
     private final long start,end;
     private final float density,labelSize;
     private final String[] ticks=new String[3];
@@ -49,21 +55,40 @@ final class BatteryPlot extends View {
 
     @Override protected void onDraw(Canvas canvas){
         super.onDraw(canvas);
-        paint.setTextSize(labelSize);paint.setStrokeWidth(density);
+        paint.setTextSize(labelSize);paint.setStrokeWidth(density);paint.setStrokeCap(Paint.Cap.BUTT);
         float left=paint.measureText("100%")+10*density,right=getWidth()-10*density;
         float top=labelSize,bottom=getHeight()-labelSize-13*density;
         if(right<=left||bottom<=top)return;
         plotLeft=left;plotRight=right;
         float span=right-left,height=bottom-top;
+        if(bottom!=shadedBottom){
+            shadedBottom=bottom;
+            wash.setShader(new LinearGradient(0,top,0,bottom,
+                (accent & 0xffffff)|0x2e000000,accent & 0xffffff,Shader.TileMode.CLAMP));
+        }
+        // Never fill the gaps: a disconnect is not a recorded battery trajectory.
+        area.rewind();
+        float priorX=0;
+        BatteryHistory.Point prior=null;
+        for(BatteryHistory.Point point:points){
+            float x=left+span*(point.time-start)/(end-start);
+            if(prior==null||BatteryHistory.segmentBetween(prior,point)!=BatteryHistory.Segment.SOLID){
+                if(prior!=null){area.lineTo(priorX,bottom);area.close();}
+                area.moveTo(x,bottom);
+            }
+            area.lineTo(x,bottom-height*point.percent/100f);
+            prior=point;priorX=x;
+        }
+        if(prior!=null){area.lineTo(priorX,bottom);area.close();canvas.drawPath(area,wash);}
         for(int percent=0;percent<=100;percent+=25){
             float y=bottom-height*percent/100f;
-            paint.setColor(0xffd9e3eb);canvas.drawLine(left,y,right,y,paint);
+            paint.setColor(percent%50==0?FieldUi.BORDER:0xffecf0f4);canvas.drawLine(left,y,right,y,paint);
             if(percent%50==0){
-                paint.setColor(0xff40556a);paint.setTextAlign(Paint.Align.LEFT);
+                paint.setColor(FieldUi.SUBTLE);paint.setTextAlign(Paint.Align.LEFT);
                 canvas.drawText(percent+"%",0,y+labelSize/3,paint);
             }
         }
-        paint.setColor(0xff40556a);
+        paint.setColor(FieldUi.SUBTLE);
         float tickY=bottom+labelSize+7*density;
         for(int i=0;i<3;i++){
             paint.setTextAlign(i==0?Paint.Align.LEFT:i==2?Paint.Align.RIGHT:Paint.Align.CENTER);
@@ -95,10 +120,13 @@ final class BatteryPlot extends View {
             }
             previous=p;lastX=x;lastY=y;
         }
-        if(previous!=null)canvas.drawCircle(lastX,lastY,3.3f*density,paint);
+        if(previous!=null){
+            paint.setColor(0xffffffff);canvas.drawCircle(lastX,lastY,5.2f*density,paint);
+            paint.setColor(accent);canvas.drawCircle(lastX,lastY,3.7f*density,paint);
+        }
         if(active){
             float x=left+span*(cursorTime-start)/(end-start);
-            paint.setStrokeWidth(1.3f*density);paint.setColor(0xff40556a);
+            paint.setStrokeWidth(1.3f*density);paint.setColor(FieldUi.SUBTLE);
             canvas.drawLine(x,top,x,bottom,paint);
             if(cursorPoint!=null){
                 float y=bottom-height*cursorPoint.percent/100f;
