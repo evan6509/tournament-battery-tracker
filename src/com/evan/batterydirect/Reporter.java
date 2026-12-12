@@ -51,7 +51,7 @@ public final class Reporter extends Service {
     }
     private Notification note(){
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Tournament Battery Direct")
+        return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(getString(R.string.app_name))
             .setContentText(status).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build();
     }
     static void ensureChannel(NotificationManager manager){
