@@ -2,6 +2,7 @@ package com.evan.batterydirect;
 
 import android.app.*;
 import android.content.*;
+import android.net.*;
 import android.net.nsd.*;
 import android.os.*;
 import java.net.*;
@@ -123,6 +124,29 @@ public final class Reporter extends Service {
         }
         return START_STICKY;
     }
+    @SuppressWarnings("deprecation") // A local-only Ethernet link need not be Android's default network.
+    private int transportFor(InetAddress local){
+        try{
+            ConnectivityManager connectivity=getSystemService(ConnectivityManager.class);
+            if(connectivity==null)return AwakeProtocol.UNKNOWN;
+            int found=AwakeProtocol.UNKNOWN;
+            // Identify the interface carrying this socket, not an unrelated default
+            // route on a tablet with both Ethernet and Wi-Fi connected.
+            for(Network network:connectivity.getAllNetworks()){
+                LinkProperties link=connectivity.getLinkProperties(network);
+                NetworkCapabilities caps=connectivity.getNetworkCapabilities(network);
+                if(link==null||caps==null||caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))continue;
+                if(!link.getLinkAddresses().stream().anyMatch(address->local.equals(address.getAddress())))continue;
+                boolean wifi=caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                boolean ethernet=caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
+                if(wifi==ethernet)continue;
+                int type=wifi?AwakeProtocol.WIFI:AwakeProtocol.ETHERNET;
+                if(found!=AwakeProtocol.UNKNOWN&&found!=type)return AwakeProtocol.UNKNOWN;
+                found=type;
+            }
+            return found;
+        }catch(SecurityException ignored){return AwakeProtocol.UNKNOWN;}
+    }
     private final class Endpoint implements NsdManager.RegistrationListener {
         private final ServerSocket socket=new ServerSocket(0,16);
         private final String key,id;
@@ -138,7 +162,8 @@ public final class Reporter extends Service {
             worker.execute(()->{while(!socket.isClosed()){
                 try(Socket client=socket.accept()){
                     Protocol.Reading r=reading;
-                    if(r!=null)AwakeProtocol.serve(client,key,r,cmd->control?hold.apply(cmd):AwakeProtocol.OPT_IN);
+                    if(r!=null)AwakeProtocol.serve(client,key,r,cmd->control?hold.apply(cmd):AwakeProtocol.OPT_IN,
+                        ()->transportFor(client.getLocalAddress()));
                 }catch(Exception e){if(socket.isClosed())break;}
             }});
             NsdServiceInfo info=new NsdServiceInfo();

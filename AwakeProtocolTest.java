@@ -7,6 +7,32 @@ import java.util.concurrent.atomic.*;
 
 public final class AwakeProtocolTest {
     private static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
+    private static void verifyOlderTablet(InetAddress address,String key) throws Exception{
+        ExecutorService worker=Executors.newSingleThreadExecutor();
+        AtomicInteger changes=new AtomicInteger();
+        try(ServerSocket server=new ServerSocket(0,8,address)){
+            server.setSoTimeout(3000);
+            Future<?> served=worker.submit(()->{
+                try{
+                    // An older reporter reads the magic and closes without reading
+                    // the rest of the request. Either EOF or TCP reset is valid here.
+                    try(Socket c=server.accept()){
+                        check(new DataInputStream(c.getInputStream()).readInt()==AwakeProtocol.TRANSPORT_MAGIC,
+                            "new dashboard first tries a transport-aware read");
+                    }
+                    try(Socket c=server.accept()){
+                        AwakeProtocol.serve(c,key,new Protocol.Reading(7,50,false,"Tablet 7",101),
+                            action->{changes.incrementAndGet();return AwakeProtocol.ON;},
+                            ()->{throw new AssertionError("old wire version must not add a byte");});
+                    }
+                }catch(Exception e){throw new RuntimeException(e);}
+            });
+            AwakeProtocol.Result r=AwakeProtocol.request(address,server.getLocalPort(),key,7,AwakeProtocol.ENABLE);
+            check(r.transport==AwakeProtocol.UNKNOWN&&r.state==AwakeProtocol.ON,"old tablet still works");
+            served.get(4,TimeUnit.SECONDS);
+            check(changes.get()==1,"version negotiation must not send a command twice");
+        }finally{worker.shutdownNow();}
+    }
     public static void main(String[] args) throws Exception{
         String key=Protocol.newKey();
         Pairing.Routes manual=new Pairing.Routes(key,new String[17]);
@@ -14,6 +40,7 @@ public final class AwakeProtocolTest {
         check(key.equals(manualToken),"manual dashboard uses the event code as the credential");
         InetAddress addr=InetAddress.getByName("127.0.0.1");
         AtomicInteger changes=new AtomicInteger(),state=new AtomicInteger(AwakeProtocol.OFF);
+        AtomicInteger transport=new AtomicInteger(AwakeProtocol.WIFI);
         AtomicBoolean allowed=new AtomicBoolean(false);
         AtomicBoolean interactive=new AtomicBoolean(true);
         ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -30,7 +57,7 @@ public final class AwakeProtocolTest {
                             state.set(action==AwakeProtocol.ENABLE?AwakeProtocol.ON:AwakeProtocol.OFF);
                         }
                         return state.get();
-                    });
+                    },transport::get);
                 }catch(SocketTimeoutException e){throw new AssertionError(e);}
                 catch(Exception rejected){}
             });
@@ -38,9 +65,13 @@ public final class AwakeProtocolTest {
             check(AwakeProtocol.request(addr,port,manualToken,7,AwakeProtocol.ENABLE).state==AwakeProtocol.OPT_IN,
                 "knowing the event code is not sufficient before tablet opt-in");
             allowed.set(true);
-            check(AwakeProtocol.request(addr,port,manualToken,7,AwakeProtocol.QUERY).state==AwakeProtocol.OFF,"initial state");
+            AwakeProtocol.Result wifi=AwakeProtocol.request(addr,port,manualToken,7,AwakeProtocol.QUERY);
+            check(wifi.state==AwakeProtocol.OFF&&wifi.transport==AwakeProtocol.WIFI,"initial state over Wi-Fi");
+            transport.set(AwakeProtocol.ETHERNET);
             check(AwakeProtocol.request(addr,port,manualToken,7,AwakeProtocol.ENABLE).state==AwakeProtocol.ON,"authenticated on");
-            check(AwakeProtocol.request(addr,port,manualToken,7,AwakeProtocol.QUERY).state==AwakeProtocol.ON,"next poll observes lock");
+            AwakeProtocol.Result wired=AwakeProtocol.request(addr,port,manualToken,7,AwakeProtocol.QUERY);
+            check(wired.state==AwakeProtocol.ON&&wired.transport==AwakeProtocol.ETHERNET,
+                "next poll observes lock and change to Ethernet");
             check(AwakeProtocol.request(addr,port,manualToken,7,AwakeProtocol.DISABLE).state==AwakeProtocol.OFF,"authenticated off");
             allowed.set(false);
             check(AwakeProtocol.request(addr,port,manualToken,7,AwakeProtocol.ENABLE).state==AwakeProtocol.OPT_IN,"opt-in required");
@@ -53,6 +84,7 @@ public final class AwakeProtocolTest {
             served.get(4,TimeUnit.SECONDS);
             check(changes.get()==2,"only two authorized mutations");
         }finally{worker.shutdownNow();}
+        verifyOlderTablet(addr,key);
         System.out.println("Stay awake protocol tests passed");
     }
 }
