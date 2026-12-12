@@ -40,7 +40,7 @@ public final class Main extends Activity {
     private NsdManager.DiscoveryListener discovery;
     private NsdManager.ResolveListener resolve;
     private final TreeMap<String,Peer> peers=new TreeMap<>();
-    private RadioButton dash,tab;
+    private boolean tabletMode;
     private LinearLayout tabletPairing;
     private TextView tabletQrHint;
     private ImageView tabletQrImage;
@@ -178,7 +178,7 @@ public final class Main extends Activity {
         frame.addView(dashboardScroll,new FrameLayout.LayoutParams(-1,-1));
         frame.addView(historyScroll,new FrameLayout.LayoutParams(-1,-1));
         setContentView(frame);configureBars(frame);
-        LinearLayout toolbar=style.row();root.addView(toolbar);
+        LinearLayout toolbar=style.row();root.addView(toolbar,style.gap(0,14));
         menuShortcut=toolbarIcon(false,"Open menu");
         toolbar.addView(menuShortcut,new LinearLayout.LayoutParams(dp(48),dp(48)));
         menuShortcut.setOnClickListener(v->showMenu());
@@ -188,11 +188,6 @@ public final class Main extends Activity {
         qrShortcut=toolbarIcon(true,"Scan tablet QR");
         toolbar.addView(qrShortcut,new LinearLayout.LayoutParams(dp(48),dp(48)));
         qrShortcut.setOnClickListener(v->scanTablet());
-
-        RadioGroup role=new RadioGroup(this);
-        role.setOrientation(RadioGroup.HORIZONTAL);role.setBaselineAligned(false);style.rail(role);
-        root.addView(role,style.gap(12,14));
-        dash=roleButton(role,"Dashboard");tab=roleButton(role,"Tablet");
 
         summary=style.row();summary.setPadding(dp(5),dp(13),dp(5),dp(13));
         onlineValue=style.metric(summary,"Online");
@@ -215,11 +210,11 @@ public final class Main extends Activity {
         emptyState.setGravity(Gravity.CENTER_HORIZONTAL);
         TextView first=heading("Pair your first tablet",20);first.setGravity(Gravity.CENTER);
         emptyState.addView(first);
-        TextView how=style.label("Choose Tablet on the other device, then scan its QR code here.",15,SUBTLE);
+        TextView how=style.label("Open Tablet Manager on the tablet, then scan its QR code here.",15,SUBTLE);
         how.setGravity(Gravity.CENTER);emptyState.addView(how,style.gap(8,19));
         scanFirst=action("Scan tablet QR",this::scanTablet);
         emptyState.addView(scanFirst);
-        TextView legacy=style.label("Using an event code? Open Settings from the menu.",13,SUBTLE);
+        TextView legacy=style.label("Change device mode or enter an event code in Menu → Settings.",13,SUBTLE);
         legacy.setGravity(Gravity.CENTER);emptyState.addView(legacy,style.gap(15,0));
         root.addView(emptyState);emptyState.setVisibility(View.GONE);
         rows=style.column();root.addView(rows);
@@ -239,28 +234,13 @@ public final class Main extends Activity {
         root.addView(tabletPairing,style.gap(14,0));
         addVersionFooter();
         applyAccent();
-        role.setOnCheckedChangeListener((g,id)->{
-            styleRoles();
-            applyRole(id==tab.getId());
-        });
-        role.check(p.getBoolean("tablet",false)?tab.getId():dash.getId());
-        if(state!=null&&dash.isChecked()&&state.getBoolean("showingHistory"))openHistory();
-    }
-
-    private RadioButton roleButton(RadioGroup role,String title){
-        RadioButton option=new RadioButton(this);
-        option.setId(View.generateViewId());option.setText(title);
-        option.setButtonDrawable((android.graphics.drawable.Drawable)null);
-        role.addView(option,new RadioGroup.LayoutParams(0,-2,1));
-        return option;
+        Boolean savedMode=p.contains("tablet")?p.getBoolean("tablet",false):null;
+        applyRole(DeviceMode.initialTabletMode(savedMode,getResources().getConfiguration().smallestScreenWidthDp));
+        if(state!=null&&!tabletMode&&state.getBoolean("showingHistory"))openHistory();
     }
 
     private void scanTablet(){
         startActivityForResult(new Intent(this,PairScanner.class),SCAN);
-    }
-
-    private void styleRoles(){
-        style.segment(dash,dash.isChecked(),accent);style.segment(tab,tab.isChecked(),accent);
     }
 
     private void addVersionFooter(){
@@ -299,7 +279,6 @@ public final class Main extends Activity {
     }
 
     private void applyAccent(){
-        styleRoles();
         style.button(historyButton,Color.TRANSPARENT,accent.foreground,0,accent);
         historyButton.setPadding(dp(10),dp(8),dp(4),dp(8));
         style.glyph(historyButton,FieldIcon.HISTORY,accent.foreground,20);
@@ -322,12 +301,13 @@ public final class Main extends Activity {
         p.edit().putInt("accent_rgb",color).putBoolean("match_launcher_accent",match).apply();
         accent=new AccentPalette(color);
         applyAccent();
-        if(dash.isChecked())show();
+        if(!tabletMode)show();
         if(!LauncherIcons.apply(this,launcherPreset(color,match)))
             message("Accent saved. The launcher icon couldn’t be changed.");
     }
 
     private void applyRole(boolean tablet){
+        tabletMode=tablet;
         p.edit().putBoolean("tablet",tablet).apply();
         tabletPairing.setVisibility(tablet?View.VISIBLE:View.GONE);
         for(View view:new View[]{rows,historyBar})view.setVisibility(tablet?View.GONE:View.VISIBLE);
@@ -395,8 +375,8 @@ public final class Main extends Activity {
     }
 
     private void showMenu(){
-        ActionPanel menu=new ActionPanel(tab.isChecked()?"Tablet menu":"Dashboard menu");
-        if(tab.isChecked()){
+        ActionPanel menu=new ActionPanel(tabletMode?"Tablet menu":"Dashboard menu");
+        if(tabletMode){
             menu.add(FieldIcon.RETRY,"Retry reporting",null,()->Reporter.applySettings(this));
         }else{
             menu.add(FieldIcon.TABLET,"Choose tablets",null,this::chooseTablets);
@@ -412,8 +392,9 @@ public final class Main extends Activity {
 
     private void showSettings(){
         ActionPanel menu=new ActionPanel("Settings");
+        menu.add(FieldIcon.TABLET,"Device mode",tabletMode?"Tablet (reporting)":"Dashboard",this::confirmDeviceMode);
         menu.add(FieldIcon.PALETTE,"Accent color",AccentPalette.hex(accent.selected),this::chooseAccent);
-        if(tab.isChecked()){
+        if(tabletMode){
             menu.add(FieldIcon.NOTIFICATIONS,"Notification settings",null,this::openNotificationSettings);
             if(usesLegacyEventCode())
                 menu.add(FieldIcon.KEY,"Change legacy event code",null,()->editEventCode(true));
@@ -424,6 +405,21 @@ public final class Main extends Activity {
         menu.divide();
         menu.add(FieldIcon.ALERT,"Reset app data","This device only",this::confirmReset);
         menu.show();
+    }
+
+    private void confirmDeviceMode(){
+        final boolean report=!tabletMode;
+        String target=report?"Tablet":"Dashboard";
+        String effect=report
+            ?"This device will stop monitoring other tablets and start reporting its own battery."
+            :"This device will stop reporting its battery and can monitor paired tablets instead.";
+        panel().setTitle("Switch to "+target+" mode?")
+            .setMessage(effect+" Saved pairings and battery history are kept.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Switch to "+target,(dialog,which)->{
+                saveHistory();
+                applyRole(report);
+            }).show();
     }
 
     private void chooseAccent(){
@@ -542,7 +538,7 @@ public final class Main extends Activity {
     }
 
     private void confirmReset(){
-        boolean tablet=tab.isChecked();
+        boolean tablet=tabletMode;
         String detail="This permanently erases this device’s pairings, event code, names, battery history, and app settings. The app will close. Other devices’ data will not be erased.";
         if(tablet)detail+=" Reporting stops on this tablet, and you’ll need to set it up again and re-scan its new pairing QR on any dashboards that used it.";
         else detail+=" Set up this dashboard again when you reopen the app.";
@@ -754,7 +750,7 @@ public final class Main extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request!=SCAN||data==null||!dash.isChecked())return;
+        if(request!=SCAN||data==null||tabletMode)return;
         if(result!=RESULT_OK){
             String error=data.getStringExtra(PairScanner.ERROR);
             if(error!=null)message(error);
@@ -1021,7 +1017,7 @@ public final class Main extends Activity {
         peer.awakeSending=true;poll(peer);show();
     }
     @Override public void onStart(){
-        super.onStart();visible=true;if(tab.isChecked())Reporter.ensureRunning(this);begin();nextHistoryRefreshAt=0;ui.post(pollTick);ui.post(displayTick);
+        super.onStart();visible=true;if(tabletMode)Reporter.ensureRunning(this);begin();nextHistoryRefreshAt=0;ui.post(pollTick);ui.post(displayTick);
     }
     @Override public void onStop(){
         visible=false;ui.removeCallbacks(pollTick);ui.removeCallbacks(displayTick);ui.removeCallbacks(historyFlush);
@@ -1163,7 +1159,7 @@ public final class Main extends Activity {
     }};
     private final Runnable displayTick=new Runnable(){public void run(){
         if(!visible)return;
-        if(tab.isChecked())showReporterStatus();
+        if(tabletMode)showReporterStatus();
         else if(showingHistory){
             // Advance the time window even in an outage, without waiting for a reading.
             if(SystemClock.elapsedRealtime()>=nextHistoryRefreshAt)refreshHistoryWhenIdle();

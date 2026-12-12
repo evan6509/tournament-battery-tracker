@@ -3,9 +3,11 @@
 Install the same Android APK on your Android phone and up to 16 tournament tablets (Android 8.0+). There is no separate collector, laptop, cloud account, DNS record or IP address to enter.
 
 1. Connect the phone and tablets to the same local network with device-to-device traffic and multicast discovery enabled (Wi-Fi or Ethernet). Internet is not required.
-2. On each tablet, choose **Tablet**. Reporting starts automatically and a pairing QR appears. No number to enter and no Start button. On the phone, choose **Dashboard** and scan with the top-right **QR icon**. Only the phone needs a camera.
+2. Open Tablet Manager on both devices. On first launch, tablet-sized Android devices (smallest width of at least 600 dp) default to **Tablet**, and smaller devices default to **Dashboard**. Existing saved modes take precedence. A reporting tablet starts automatically and shows a pairing QR. Scan it with the dashboard’s top-right **QR icon**; only the dashboard needs a camera.
 3. Scan the tablets in the order you want them numbered. The phone assigns **Tablet 1**, **Tablet 2**, and so on. Existing pairings keep their numbers, and rescanning a paired tablet doesn’t move it. Use **Menu → Manage pairings → Forget** to remove a pairing without renumbering others. New scans fill the lowest unused pairing number. A paired tablet keeps its assignment even when offline.
 4. Reporting resumes after reboot (after first unlock) or an in-place app update. If Android has force-stopped or restricted the app, reopen it. Update the dashboard phones before scanning new tablet QRs; new phones can still scan the older numbered QR format.
+
+To change modes, go to **Menu → Settings → Device mode** and confirm the switch. Switching does not erase pairings or battery history. The app remembers your choice and does not switch modes on rotation or resize.
 
 ### Existing event-code setups and picking tablets
 
