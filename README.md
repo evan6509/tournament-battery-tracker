@@ -11,6 +11,8 @@ To change modes, go to **Menu → Settings → Device mode** and confirm the swi
 
 ### Existing event-code setups and picking tablets
 
+**Event codes** accept 6–16 case-sensitive letters (A–Z, a–z), digits, hyphens and underscores. **New code** still generates a stronger 16-character code. For 6–15 characters, update the dashboards and any tablets using that code first. Short codes are easier to guess and allow monitoring only, even with an earlier Stay awake opt-in. Pair privately by QR for control. Existing 16-character codes and QR pairings work as before.
+
 Existing manual event-code tablets keep reporting on their previously configured slots. On the dashboard, use **Menu → Settings → Event code** to join their event. An already configured legacy tablet can use **Menu → Settings → Change legacy event code**, and it still shows a private QR. New tablets use QR pairing instead of manual numbers. A QR pairing takes precedence on its assigned dashboard slot. On the phone, **Menu → Choose tablets → Save picks** shows saved pairings and tablets the dashboard has actually seen, not unused slot placeholders. A saved pairing with no current discovery is labeled **Paired, not seen**.
 
 The dashboard shows battery percentage, external power, stale readings, and recent percentage change. It highlights unplugged tablets at or below 20%, but doesn’t send background alerts or collect while the dashboard is closed.

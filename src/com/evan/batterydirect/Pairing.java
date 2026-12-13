@@ -79,8 +79,9 @@ final class Pairing {
     static TabletRoute[] tabletRoutes(boolean qrOnly,String qrToken,String event,boolean eventOptIn){
         boolean validQr=qrToken!=null&&Protocol.valid(qrToken);
         if(qrOnly)return validQr?new TabletRoute[]{new TabletRoute(qrToken,true,true)}:new TabletRoute[0];
-        if(event==null||!Protocol.valid(event))return new TabletRoute[0];
-        TabletRoute manual=new TabletRoute(event,false,eventOptIn);
+        if(!Protocol.validEvent(event))return new TabletRoute[0];
+        // A short shared code is for monitoring only, even on a tablet with a prior opt-in.
+        TabletRoute manual=new TabletRoute(event,false,eventOptIn&&Protocol.valid(event));
         if(!validQr||event.equals(qrToken))return new TabletRoute[]{manual};
         return new TabletRoute[]{manual,new TabletRoute(qrToken,true,true)};
     }
@@ -91,11 +92,14 @@ final class Pairing {
         private final String manual;
         private final String manualGroup;
         Routes(String manual, String[] tokens) {
-            this.manual = Protocol.valid(manual) ? manual : null;
+            this.manual = Protocol.validEvent(manual) ? manual : null;
             manualGroup = this.manual == null ? null : Protocol.group(manual);
             this.tokens = tokens.clone();
-            for (int slot = 1; slot <= 16; slot++)
-                if (tokens[slot] != null) groups[slot] = Protocol.group(tokens[slot]);
+            for (int slot = 1; slot <= 16; slot++) {
+                if (this.tokens[slot] == null) continue;
+                if (!Protocol.valid(this.tokens[slot])) throw new IllegalArgumentException("Invalid private pairing");
+                groups[slot] = Protocol.group(this.tokens[slot]);
+            }
         }
 
         String token(int slot) { return tokens[slot] == null ? manual : tokens[slot]; }
