@@ -5,6 +5,6 @@ final class TabletReporting {
 
     static boolean configured(boolean tablet,int slot,boolean qr,String token,String event){
         if(!tablet||Selection.bit(slot)==0)return false;
-        return qr?token!=null&&Protocol.valid(token):event!=null&&Protocol.valid(event);
+        return qr?Protocol.valid(token):Protocol.validEvent(event);
     }
 }

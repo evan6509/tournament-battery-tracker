@@ -5,20 +5,11 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
-import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.Paint;
-import android.view.View;
-import android.widget.FrameLayout;
 import android.hardware.Camera;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -31,74 +22,20 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
     private final ExecutorService decoder = Executors.newSingleThreadExecutor();
     private SurfaceHolder surface;
     private Camera camera;
-    private TextView hint;
+    private ScannerView scanner;
     private boolean resumed, finished;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
-        FieldUi ui = new FieldUi(this);
         AccentPalette accent = new AccentPalette(getSharedPreferences("setup", MODE_PRIVATE)
                 .getInt("accent_rgb", AccentPalette.DEFAULT));
-        LinearLayout view = ui.column();
-        view.setBackgroundColor(FieldUi.INK);
-        getWindow().setStatusBarColor(FieldUi.INK);
-        getWindow().setNavigationBarColor(FieldUi.INK);
-        if (android.os.Build.VERSION.SDK_INT >= 35)
-            view.setOnApplyWindowInsetsListener((v, in) -> {
-                android.graphics.Insets bars = in.getInsets(android.view.WindowInsets.Type.systemBars() |
-                    android.view.WindowInsets.Type.displayCutout());
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return in;
-            });
-        LinearLayout toolbar = ui.row();
-        toolbar.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6));
-        TextView title = ui.heading("Scan a code", 22);
-        title.setTextColor(Color.WHITE);
-        toolbar.addView(title, ui.flex());
-        Button cancel = new Button(this);
-        cancel.setText("Cancel");
-        ui.button(cancel, 0xff283a50, Color.WHITE, 0, accent);
-        cancel.setOnClickListener(v -> finish());
-        toolbar.addView(cancel);
-        view.addView(toolbar);
-
-        FrameLayout finder = new FrameLayout(this);
+        getWindow().setStatusBarColor(ScannerView.BACKGROUND);
+        getWindow().setNavigationBarColor(ScannerView.BACKGROUND);
         SurfaceView preview = new SurfaceView(this);
         preview.getHolder().addCallback(this);
-        finder.addView(preview, new FrameLayout.LayoutParams(-1,-1));
-        // A visual guide only. The decoder still sees every pixel of each frame.
-        View guide = new View(this) {
-            private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
-            @Override protected void onDraw(Canvas canvas) {
-                float size = Math.min(getWidth(), getHeight()) * .76f;
-                float left = (getWidth()-size)/2, top = (getHeight()-size)/2;
-                float right = left+size, bottom = top+size;
-                ink.setColor(0x90071321);
-                canvas.drawRect(0,0,getWidth(),top,ink);
-                canvas.drawRect(0,bottom,getWidth(),getHeight(),ink);
-                canvas.drawRect(0,top,left,bottom,ink);
-                canvas.drawRect(right,top,getWidth(),bottom,ink);
-                ink.setStrokeWidth(ui.dp(4));ink.setStrokeCap(Paint.Cap.ROUND);
-                ink.setColor(Color.WHITE);
-                canvas.save();
-                for (int n=0;n<4;n++) {
-                    canvas.drawLine(left,top,left+size*.12f,top,ink);
-                    canvas.drawLine(left,top,left,top+size*.12f,ink);
-                    canvas.rotate(90,getWidth()/2f,getHeight()/2f);
-                }
-                canvas.restore();
-            }
-        };
-        guide.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        finder.addView(guide, new FrameLayout.LayoutParams(-1,-1));
-        view.addView(finder, new LinearLayout.LayoutParams(-1, 0, 1));
-        hint = ui.label("Center a tablet pairing code or dashboard setup code in the frame.",16,Color.WHITE);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(ui.dp(20),ui.dp(16),ui.dp(20),ui.dp(16));
-        hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        view.addView(hint);
-        setContentView(view);
+        scanner = new ScannerView(this, preview, accent, this::finish);
+        setContentView(scanner);
     }
 
     @Override protected void onResume() {
@@ -147,6 +84,7 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
             Camera.Size size = camera.getParameters().getPreviewSize();
             camera.setPreviewDisplay(surface);
             camera.startPreview();
+            scanner.cameraReady();
             nextFrame(camera, size.width, size.height);
         } catch (IOException | RuntimeException e) {
             fail("Could not open the camera. Try again or use manual pairing.");
@@ -167,7 +105,7 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
                             setResult(RESULT_OK, new Intent().putExtra(RESULT, payload));
                             finish();
                         } else {
-                            if (payload != null) hint.setText("That isn’t a tablet pairing or dashboard setup QR code.");
+                            scanner.noMatch(payload != null);
                             nextFrame(from, width, height);
                         }
                     });

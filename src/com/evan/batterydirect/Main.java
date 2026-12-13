@@ -16,6 +16,11 @@ import android.graphics.Typeface;
 import android.view.inputmethod.InputMethodManager;
 import com.google.zxing.common.BitMatrix;
 import android.net.nsd.*;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.*;
 import android.net.Uri;
 import android.provider.Settings;
@@ -41,7 +46,9 @@ public final class Main extends Activity {
     private NsdManager.ResolveListener resolve;
     private final TreeMap<String,Peer> peers=new TreeMap<>();
     private boolean tabletMode;
-    private LinearLayout tabletPairing;
+    private LinearLayout tabletPairing,tabletLocalIp;
+    private TextView tabletLocalIpValue;
+    private long nextLocalIpRefreshAt;
     private TextView tabletQrHint;
     private ImageView tabletQrImage;
     private String renderedQrToken;
@@ -219,6 +226,13 @@ public final class Main extends Activity {
         root.addView(emptyState);emptyState.setVisibility(View.GONE);
         rows=style.column();root.addView(rows);
 
+        tabletLocalIp=style.column();style.card(tabletLocalIp);
+        tabletLocalIp.setPadding(dp(16),dp(12),dp(16),dp(12));
+        tabletLocalIp.addView(heading("Local IP address",16));
+        tabletLocalIpValue=style.label(TabletLocalAddress.NONE,14,INK);
+        tabletLocalIp.addView(tabletLocalIpValue,style.gap(5,0));
+        root.addView(tabletLocalIp,style.gap(10,0));
+
         tabletPairing=style.column();style.card(tabletPairing);
         tabletPairing.setGravity(Gravity.CENTER_HORIZONTAL);
         tabletPairing.setPadding(dp(20),dp(24),dp(20),dp(22));
@@ -310,6 +324,8 @@ public final class Main extends Activity {
         tabletMode=tablet;
         p.edit().putBoolean("tablet",tablet).apply();
         tabletPairing.setVisibility(tablet?View.VISIBLE:View.GONE);
+        tabletLocalIp.setVisibility(tablet?View.VISIBLE:View.GONE);
+        nextLocalIpRefreshAt=0;
         for(View view:new View[]{rows,historyBar})view.setVisibility(tablet?View.GONE:View.VISIBLE);
         qrShortcut.setVisibility(tablet?View.INVISIBLE:View.VISIBLE);
         summary.setVisibility(View.GONE);status.setVisibility(View.VISIBLE);
@@ -327,6 +343,33 @@ public final class Main extends Activity {
         String line=Reporter.displayStatus();
         if(!android.text.TextUtils.equals(status.getText(),line))status.setText(line);
         refreshTabletQr();
+        if(visible)refreshTabletLocalIp();
+    }
+
+    private void refreshTabletLocalIp(){
+        long now=SystemClock.elapsedRealtime();
+        if(now<nextLocalIpRefreshAt)return;
+        nextLocalIpRefreshAt=now+5000;
+        TabletLocalAddress addresses=new TabletLocalAddress();
+        ConnectivityManager manager=getSystemService(ConnectivityManager.class);
+        if(manager!=null)try{
+            for(Network network:manager.getAllNetworks()){
+                NetworkCapabilities caps=manager.getNetworkCapabilities(network);
+                if(caps==null||caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                    ||caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))continue;
+                boolean ethernet=caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
+                boolean wifi=caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                if(!ethernet&&!wifi)continue;
+                LinkProperties link=manager.getLinkProperties(network);
+                if(link==null)continue;
+                for(LinkAddress address:link.getLinkAddresses()){
+                    if(ethernet)addresses.add(true,address.getAddress());
+                    else if(wifi)addresses.add(false,address.getAddress());
+                }
+            }
+        }catch(SecurityException ignored){}
+        String line=addresses.display();
+        if(!android.text.TextUtils.equals(tabletLocalIpValue.getText(),line))tabletLocalIpValue.setText(line);
     }
 
     private final class ActionPanel {
@@ -559,12 +602,12 @@ public final class Main extends Activity {
 
     private String dashboardCode(){
         String saved=p.getString("dashboard_key",p.getString("key",""));
-        return Protocol.valid(saved)?saved:"";
+        return Protocol.validEvent(saved)?saved:"";
     }
 
     private boolean usesLegacyEventCode(){
         return !p.getBoolean("qr_reporter",false)&&Selection.bit(p.getInt("slot",0))!=0&&
-            Protocol.valid(p.getString("key",""));
+            Protocol.validEvent(p.getString("key",""));
     }
 
     private void prepareTablet(){
@@ -579,25 +622,29 @@ public final class Main extends Activity {
     private void editEventCode(boolean tablet){
         LinearLayout content=new LinearLayout(this);content.setOrientation(1);
         content.setPadding(dp(24),dp(8),dp(24),0);
-        content.addView(text(tablet?"Enter the same 16-character code as the dashboard phone.":
-            "Use this code on your tablets and any trusted dashboard phone. Leave blank to use QR pairing only.",15));
+        content.addView(text(tablet?"Enter the dashboard’s event code.":
+            "Use the same code on your event tablets, or leave blank for QR pairing only.",15));
         EditText input=new EditText(this);style.field(input,accent);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(16)});
-        input.setHint("16-character event code");
+        // Validate on Save instead of silently truncating a longer pasted credential.
+        input.setHint("6–16 characters");
         input.setText(tablet?p.getString("key",""):dashboardCode());
         content.addView(input,style.gap(12,0));
-        AlertDialog.Builder builder=panel().setTitle("Event code").setView(content)
+        content.addView(style.label("Use A–Z, a–z, 0–9, - or _. Codes are case-sensitive.",13,SUBTLE),style.gap(6,0));
+        content.addView(style.label("Shorter codes (6–15) require updated devices and are read-only. "
+            +"Pair by QR for Stay awake. Generated 16-character codes are stronger.",14,SUBTLE),style.gap(12,0));
+        ScrollView scroll=new ScrollView(this);scroll.addView(content);
+        AlertDialog.Builder builder=panel().setTitle("Event code").setView(scroll)
             .setNegativeButton("Cancel",null).setPositiveButton("Save",null);
         if(!tablet)builder.setNeutralButton("New code",null);
         AlertDialog dialog=builder.create();
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            String entered=input.getText().toString().trim();
-            if(!Protocol.valid(entered)&&(tablet||!entered.isEmpty())){
-                input.setError("Enter a 16-character event code.");return;
+            String entered=input.getText().toString();
+            if(!Protocol.validEvent(entered)&&(tablet||!entered.isEmpty())){
+                input.setError("Enter 6–16 letters, numbers, hyphens or underscores.");return;
             }
             if(tablet){
                 if(!usesLegacyEventCode()){dialog.dismiss();return;}
@@ -695,9 +742,11 @@ public final class Main extends Activity {
         }
     }
     private void confirmDashboardSetup(DashboardSetup setup){
-        boolean existing=Protocol.valid(dashboardCode())||pairingMask(savedPairings())!=0;
+        boolean existing=Protocol.validEvent(dashboardCode())||pairingMask(savedPairings())!=0;
         String pairings=setup.pairedCount+" QR "+(setup.pairedCount==1?"pairing":"pairings");
         String summary="Copy "+pairings+(setup.event.isEmpty()?"":" and the event code")+" to this phone?";
+        if(!setup.event.isEmpty()&&!Protocol.valid(setup.event))
+            summary+=" The short event code requires updated devices and allows monitoring only. QR controls are unchanged.";
         if(existing)summary+=" This replaces the current pairings and event code on this phone only.";
         summary+=" The other phone and the tablets won’t change.";
         panel().setTitle("Copy dashboard setup?")
@@ -727,13 +776,13 @@ public final class Main extends Activity {
         }
         return tokens;
     }
-    private String selectionKey(String key){return Protocol.valid(key)?Selection.storageKey(key):"qr_selection";}
+    private String selectionKey(String key){return Protocol.validEvent(key)?Selection.storageKey(key):"qr_selection";}
     private void startDashboard(String k){
         String[] tokens=savedPairings();
         stopService(new Intent(this,Reporter.class));
         stopWatch();peers.clear();code=k;routes=new Pairing.Routes(k,tokens);
         p.edit().putBoolean("tablet",false).putString("dashboard_key",k).apply();
-        int eligible=Protocol.valid(k)?Selection.ALL:pairingMask(tokens);
+        int eligible=Protocol.validEvent(k)?Selection.ALL:pairingMask(tokens);
         selection=p.getInt(selectionKey(k),eligible)&eligible;
         emptyState.setVisibility(eligible==0?View.VISIBLE:View.GONE);
         summary.setVisibility(View.GONE);status.setVisibility(View.GONE);
@@ -771,7 +820,7 @@ public final class Main extends Activity {
         int assigned=Pairing.dashboardSlot(token,old);
         if(assigned==0){message("All 16 tablet slots are paired. Forget a tablet before scanning another.");return;}
         if(token.equals(old[assigned])){message("Already paired as Tablet "+assigned+".");return;}
-        int mask=p.getInt(scope,Protocol.valid(k)?Selection.ALL:pairingMask(old));
+        int mask=p.getInt(scope,Protocol.validEvent(k)?Selection.ALL:pairingMask(old));
         p.edit().remove(scope+"_label_"+assigned).putString("qr_slot_"+assigned,token)
             .putInt(scope,mask|Selection.bit(assigned)).apply();
         startDashboard(k);
@@ -1017,7 +1066,7 @@ public final class Main extends Activity {
         peer.awakeSending=true;poll(peer);show();
     }
     @Override public void onStart(){
-        super.onStart();visible=true;if(tabletMode)Reporter.ensureRunning(this);begin();nextHistoryRefreshAt=0;ui.post(pollTick);ui.post(displayTick);
+        super.onStart();visible=true;nextLocalIpRefreshAt=0;if(tabletMode)Reporter.ensureRunning(this);begin();nextHistoryRefreshAt=0;ui.post(pollTick);ui.post(displayTick);
     }
     @Override public void onStop(){
         visible=false;ui.removeCallbacks(pollTick);ui.removeCallbacks(displayTick);ui.removeCallbacks(historyFlush);
@@ -1108,7 +1157,7 @@ public final class Main extends Activity {
         long end=System.currentTimeMillis(),start=end-RANGES[historyRange];
         String historyCode=watch?code:dashboardCode();
         String scope=selectionKey(historyCode);
-        int eligible=Protocol.valid(historyCode)?Selection.ALL:pairingMask(savedPairings());
+        int eligible=Protocol.validEvent(historyCode)?Selection.ALL:pairingMask(savedPairings());
         int mask=watch?selection:p.getInt(scope,eligible)&eligible;
         historyRows.removeAllViews();historyPlots.clear();
         java.text.DateFormat clock=android.text.format.DateFormat.getTimeFormat(this);
@@ -1254,7 +1303,7 @@ public final class Main extends Activity {
         int eligible=visibleSlots(k,tokens);
         if(eligible==0){message("No tablets discovered yet. Scan a tablet QR to pair it.");return;}
         final String store=selectionKey(k);
-        int defaultMask=Protocol.valid(k)?Selection.ALL:pairingMask(tokens);
+        int defaultMask=Protocol.validEvent(k)?Selection.ALL:pairingMask(tokens);
         final int[] draft={p.getInt(store,defaultMask)&eligible};
         int[] options=new int[Integer.bitCount(eligible)];
         for(int i=1,j=0;i<=16;i++)if(Selection.picked(eligible,i))options[j++]=i;

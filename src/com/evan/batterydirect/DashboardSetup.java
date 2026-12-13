@@ -12,7 +12,7 @@ final class DashboardSetup {
     private final String[] tokens;
 
     DashboardSetup(String event,int selection,String[] tokens){
-        if(event==null||(!event.isEmpty()&&!Protocol.valid(event))||tokens.length!=17||tokens[0]!=null)
+        if(event==null||(!event.isEmpty()&&!Protocol.validEvent(event))||tokens.length!=17||tokens[0]!=null)
             throw new IllegalArgumentException("Invalid dashboard setup");
         this.event=event;
         this.tokens=tokens.clone();

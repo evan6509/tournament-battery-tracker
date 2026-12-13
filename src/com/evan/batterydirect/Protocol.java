@@ -13,7 +13,9 @@ final class Protocol {
     static final String TYPE="_vexbattery._tcp.";
     static final SecureRandom random=new SecureRandom();
     static String newKey(){byte[] b=new byte[12];random.nextBytes(b);return Base64.getUrlEncoder().withoutPadding().encodeToString(b);}
-    static boolean valid(String k){return k.matches("[A-Za-z0-9_-]{16}");}
+    // Only a manually shared event code may be shorter than a generated private credential.
+    static boolean valid(String k){return k!=null&&k.matches("[A-Za-z0-9_-]{16}");}
+    static boolean validEvent(String k){return k!=null&&k.matches("[A-Za-z0-9_-]{6,16}");}
     static byte[] nonce(){byte[] b=new byte[12];random.nextBytes(b);return b;}
     static String group(String k){
         try{
