@@ -29,13 +29,14 @@ final class BatteryPlot extends View {
     private final String lastReading;
     private final java.text.DateFormat clock;
     private final int touchSlop,accent;
+    private final UiColors colors;
     private float plotLeft,plotRight,downX,downY;
     private long cursorTime;
     private BatteryHistory.Point cursorPoint;
     private boolean touching,horizontal,active;
 
-    BatteryPlot(Context c,List<BatteryHistory.Point> samples,long start,long end,TextView reading,int accent){
-        super(c);this.accent=accent;
+    BatteryPlot(Context c,List<BatteryHistory.Point> samples,long start,long end,TextView reading,int accent,UiColors colors){
+        super(c);this.accent=accent;this.colors=colors;
         points=new ArrayList<>(samples);
         this.start=start;this.end=end;
         density=getResources().getDisplayMetrics().density;
@@ -82,13 +83,13 @@ final class BatteryPlot extends View {
         if(prior!=null){area.lineTo(priorX,bottom);area.close();canvas.drawPath(area,wash);}
         for(int percent=0;percent<=100;percent+=25){
             float y=bottom-height*percent/100f;
-            paint.setColor(percent%50==0?FieldUi.BORDER:0xffecf0f4);canvas.drawLine(left,y,right,y,paint);
+            paint.setColor(percent%50==0?colors.border:colors.grid);canvas.drawLine(left,y,right,y,paint);
             if(percent%50==0){
-                paint.setColor(FieldUi.SUBTLE);paint.setTextAlign(Paint.Align.LEFT);
+                paint.setColor(colors.subtle);paint.setTextAlign(Paint.Align.LEFT);
                 canvas.drawText(percent+"%",0,y+labelSize/3,paint);
             }
         }
-        paint.setColor(FieldUi.SUBTLE);
+        paint.setColor(colors.subtle);
         float tickY=bottom+labelSize+7*density;
         for(int i=0;i<3;i++){
             paint.setTextAlign(i==0?Paint.Align.LEFT:i==2?Paint.Align.RIGHT:Paint.Align.CENTER);
@@ -121,16 +122,16 @@ final class BatteryPlot extends View {
             previous=p;lastX=x;lastY=y;
         }
         if(previous!=null){
-            paint.setColor(0xffffffff);canvas.drawCircle(lastX,lastY,5.2f*density,paint);
+            paint.setColor(colors.card);canvas.drawCircle(lastX,lastY,5.2f*density,paint);
             paint.setColor(accent);canvas.drawCircle(lastX,lastY,3.7f*density,paint);
         }
         if(active){
             float x=left+span*(cursorTime-start)/(end-start);
-            paint.setStrokeWidth(1.3f*density);paint.setColor(FieldUi.SUBTLE);
+            paint.setStrokeWidth(1.3f*density);paint.setColor(colors.subtle);
             canvas.drawLine(x,top,x,bottom,paint);
             if(cursorPoint!=null){
                 float y=bottom-height*cursorPoint.percent/100f;
-                paint.setColor(0xffffffff);canvas.drawCircle(x,y,6*density,paint);
+                paint.setColor(colors.card);canvas.drawCircle(x,y,6*density,paint);
                 paint.setColor(accent);canvas.drawCircle(x,y,4*density,paint);
             }
         }

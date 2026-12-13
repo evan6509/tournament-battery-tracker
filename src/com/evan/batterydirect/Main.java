@@ -1,6 +1,5 @@
 package com.evan.batterydirect;
 
-import static com.evan.batterydirect.FieldUi.*;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
@@ -54,6 +53,8 @@ public final class Main extends Activity {
     private String renderedQrToken;
     private TextView status;
     private FieldUi style;
+    private UiColors colors;
+    private Appearance appearance;
     private LinearLayout summary;
     private TextView onlineValue, lowValue, offlineValue;
     private ImageButton menuShortcut;
@@ -113,7 +114,7 @@ public final class Main extends Activity {
         Peer(NsdServiceInfo i,Pairing.Match m){info=i;route=m;slot=m.dashboardSlot;wireSlot=m.wireSlot;}
     }
     private int dp(int n){return style.dp(n);}
-    private TextView text(String s,int size){return style.label(s,size,INK);}
+    private TextView text(String s,int size){return style.label(s,size,colors.ink);}
     private TextView heading(String s,int size){return style.heading(s,size);}
     private GradientDrawable surface(int color,int outline,int radius){return style.shape(color,outline,radius);}
     private Button action(String name,Runnable task){
@@ -123,7 +124,7 @@ public final class Main extends Activity {
         return b;
     }
     private AlertDialog.Builder panel(){
-        return new AlertDialog.Builder(this,R.style.ManagerDialog){
+        return new AlertDialog.Builder(this,colors.dark?R.style.ManagerDialogDark:R.style.ManagerDialog){
             @Override public AlertDialog create(){
                 AlertDialog dialog=super.create();
                 // Style the stock Android actions without replacing their validation or dismissal behavior.
@@ -134,7 +135,7 @@ public final class Main extends Activity {
                         button.setAllCaps(false);
                         boolean destructive="Erase app data".contentEquals(button.getText())||
                             "Forget".contentEquals(button.getText());
-                        button.setTextColor(destructive?ALERT:id==AlertDialog.BUTTON_NEGATIVE?SUBTLE:accent.foreground);
+                        button.setTextColor(destructive?colors.alert:id==AlertDialog.BUTTON_NEGATIVE?colors.subtle:accent.foreground);
                     }
                 });
                 return dialog;
@@ -149,14 +150,14 @@ public final class Main extends Activity {
     }
     private void configureBars(FrameLayout frame){
         Window window=getWindow();
-        window.setStatusBarColor(Build.VERSION.SDK_INT>=30?Color.TRANSPARENT:SURFACE);
-        window.setNavigationBarColor(Build.VERSION.SDK_INT>=30?Color.TRANSPARENT:SURFACE);
+        window.setStatusBarColor(Build.VERSION.SDK_INT>=30?Color.TRANSPARENT:colors.surface);
+        window.setNavigationBarColor(Build.VERSION.SDK_INT>=30?Color.TRANSPARENT:colors.surface);
         if(Build.VERSION.SDK_INT>=30){
             window.setDecorFitsSystemWindows(false);
             WindowInsetsController controller=window.getInsetsController();
             if(controller!=null){
                 int light=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                controller.setSystemBarsAppearance(light,light);
+                controller.setSystemBarsAppearance(colors.dark?0:light,light);
             }
             frame.setOnApplyWindowInsetsListener((v,in)->{
                 android.graphics.Insets bars=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
@@ -167,19 +168,25 @@ public final class Main extends Activity {
             frame.requestApplyInsets();
         }else{
             View decor=window.getDecorView();
-            decor.setSystemUiVisibility(decor.getSystemUiVisibility()|View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|
-                View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            int light=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility((decor.getSystemUiVisibility()&~light)|(colors.dark?0:light));
         }
     }
     @Override public void onCreate(Bundle state){
-        super.onCreate(state);style=new FieldUi(this);p=getSharedPreferences("setup",MODE_PRIVATE);nsd=getSystemService(NsdManager.class);
-        accent=new AccentPalette(p.getInt("accent_rgb",AccentPalette.DEFAULT));
+        p=getSharedPreferences("setup",MODE_PRIVATE);
+        appearance=Appearance.saved(p.getString(Appearance.KEY,null));
+        boolean systemDark=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+            ==android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        colors=appearance.isDark(systemDark)?UiColors.DARK:UiColors.LIGHT;
+        setTheme(colors.dark?R.style.ManagerDark:R.style.ManagerLight);
+        super.onCreate(state);style=new FieldUi(this,colors);nsd=getSystemService(NsdManager.class);
+        accent=new AccentPalette(p.getInt("accent_rgb",AccentPalette.DEFAULT),colors);
         LauncherIcons.apply(this,launcherPreset(accent.selected,p.getBoolean("match_launcher_accent",true)));
         if(!p.contains("id"))p.edit().putString("id",UUID.randomUUID().toString().substring(0,8)).apply();
         if(state!=null)historyRange=Math.max(0,Math.min(RANGES.length-1,state.getInt("historyRange",1)));
         historyPrefs=getSharedPreferences("battery_history",MODE_PRIVATE);
         batteryHistory=BatteryHistory.load(historyPrefs.getString("samples",""),System.currentTimeMillis());
-        FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(SURFACE);
+        FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(colors.surface);
         dashboardScroll=pageScroll();root=pageContent();dashboardScroll.addView(root);
         historyScroll=pageScroll();historyScroll.setVisibility(View.GONE);buildHistoryPage();
         frame.addView(dashboardScroll,new FrameLayout.LayoutParams(-1,-1));
@@ -217,11 +224,11 @@ public final class Main extends Activity {
         emptyState.setGravity(Gravity.CENTER_HORIZONTAL);
         TextView first=heading("Pair your first tablet",20);first.setGravity(Gravity.CENTER);
         emptyState.addView(first);
-        TextView how=style.label("Open Tablet Manager on the tablet, then scan its QR code here.",15,SUBTLE);
+        TextView how=style.label("Open Tablet Manager on the tablet, then scan its QR code here.",15,colors.subtle);
         how.setGravity(Gravity.CENTER);emptyState.addView(how,style.gap(8,19));
         scanFirst=action("Scan tablet QR",this::scanTablet);
         emptyState.addView(scanFirst);
-        TextView legacy=style.label("Change device mode or enter an event code in Menu → Settings.",13,SUBTLE);
+        TextView legacy=style.label("Change device mode or enter an event code in Menu → Settings.",13,colors.subtle);
         legacy.setGravity(Gravity.CENTER);emptyState.addView(legacy,style.gap(15,0));
         root.addView(emptyState);emptyState.setVisibility(View.GONE);
         rows=style.column();root.addView(rows);
@@ -229,7 +236,7 @@ public final class Main extends Activity {
         tabletLocalIp=style.column();style.card(tabletLocalIp);
         tabletLocalIp.setPadding(dp(16),dp(12),dp(16),dp(12));
         tabletLocalIp.addView(heading("Local IP address",16));
-        tabletLocalIpValue=style.label(TabletLocalAddress.NONE,14,INK);
+        tabletLocalIpValue=style.label(TabletLocalAddress.NONE,14,colors.ink);
         tabletLocalIp.addView(tabletLocalIpValue,style.gap(5,0));
         root.addView(tabletLocalIp,style.gap(10,0));
 
@@ -238,12 +245,12 @@ public final class Main extends Activity {
         tabletPairing.setPadding(dp(20),dp(24),dp(20),dp(22));
         TextView pairTitle=heading("Pair this tablet",22);pairTitle.setGravity(Gravity.CENTER);
         tabletPairing.addView(pairTitle);
-        tabletQrHint=style.label("",15,SUBTLE);tabletQrHint.setGravity(Gravity.CENTER);
+        tabletQrHint=style.label("",15,colors.subtle);tabletQrHint.setGravity(Gravity.CENTER);
         tabletPairing.addView(tabletQrHint,style.gap(8,8));
         tabletQrImage=new ImageView(this);tabletQrImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
         tabletPairing.addView(tabletQrImage,new LinearLayout.LayoutParams(-1,dp(264)));
-        TextView privacy=style.label("Keep this code private",13,SUBTLE);
-        style.glyph(privacy,FieldIcon.LOCK,SUBTLE,16);privacy.setGravity(Gravity.CENTER);
+        TextView privacy=style.label("Keep this code private",13,colors.subtle);
+        style.glyph(privacy,FieldIcon.LOCK,colors.subtle,16);privacy.setGravity(Gravity.CENTER);
         tabletPairing.addView(privacy,new LinearLayout.LayoutParams(-2,-2));
         root.addView(tabletPairing,style.gap(14,0));
         addVersionFooter();
@@ -265,7 +272,7 @@ public final class Main extends Activity {
         // Fill unused space on short pages, but keep the footer after all scrollable content.
         root.addView(new Space(this),new LinearLayout.LayoutParams(-1,0,1));
         TextView footer=text("Version "+version,12);
-        footer.setTextColor(SUBTLE);
+        footer.setTextColor(colors.subtle);
         footer.setGravity(Gravity.RIGHT);
         footer.setPadding(0,dp(16),0,0);
         root.addView(footer,new LinearLayout.LayoutParams(-1,-2));
@@ -288,20 +295,20 @@ public final class Main extends Activity {
     }
 
     private void styleToolbarIcon(ImageButton icon,boolean qr){
-        icon.setImageDrawable(new ToolbarIcon(qr,qr?accent.foreground:INK));
-        icon.setBackground(style.touch(qr?accent.tint:Color.WHITE,qr?0:BORDER,15,accent));
+        icon.setImageDrawable(new ToolbarIcon(qr,qr?accent.foreground:colors.ink));
+        icon.setBackground(style.touch(qr?accent.tint:colors.card,qr?0:colors.border,15,accent));
     }
 
     private void applyAccent(){
         style.button(historyButton,Color.TRANSPARENT,accent.foreground,0,accent);
         historyButton.setPadding(dp(10),dp(8),dp(4),dp(8));
         style.glyph(historyButton,FieldIcon.HISTORY,accent.foreground,20);
-        style.button(historyBackButton,Color.WHITE,accent.foreground,BORDER,accent);
+        style.button(historyBackButton,colors.card,accent.foreground,colors.border,accent);
         style.glyph(historyBackButton,FieldIcon.BACK,accent.foreground,20);
-        style.button(scanFirst,accent.foreground,Color.WHITE,0,accent);
-        style.glyph(scanFirst,FieldIcon.PLUS,Color.WHITE,20);
-        status.setBackground(surface(accent.tint,BORDER,16));status.setTextColor(accent.foreground);
-        summary.setBackground(surface(accent.tint,BORDER,17));
+        style.button(scanFirst,accent.foreground,accent.onForeground,0,accent);
+        style.glyph(scanFirst,FieldIcon.PLUS,accent.onForeground,20);
+        status.setBackground(surface(accent.tint,colors.border,16));status.setTextColor(accent.foreground);
+        summary.setBackground(surface(accent.tint,colors.border,17));
         onlineValue.setTextColor(accent.foreground);
         styleToolbarIcon(menuShortcut,false);styleToolbarIcon(qrShortcut,true);
         updateRangeButtons(historyRangeButtons);
@@ -313,7 +320,7 @@ public final class Main extends Activity {
 
     private void saveAccent(int color,boolean match){
         p.edit().putInt("accent_rgb",color).putBoolean("match_launcher_accent",match).apply();
-        accent=new AccentPalette(color);
+        accent=new AccentPalette(color,colors);
         applyAccent();
         if(!tabletMode)show();
         if(!LauncherIcons.apply(this,launcherPreset(color,match)))
@@ -385,26 +392,26 @@ public final class Main extends Activity {
 
         View add(int glyph,String title,String detail,Runnable action){
             boolean danger=glyph==FieldIcon.ALERT;
-            int tone=danger?ALERT:accent.foreground;
+            int tone=danger?colors.alert:accent.foreground;
             LinearLayout row=style.row();
             row.setPadding(dp(8),dp(10),dp(8),dp(10));
             row.setMinimumHeight(dp(58));
-            row.setBackground(style.touch(Color.WHITE,0,12,accent));
+            row.setBackground(style.touch(colors.card,0,12,accent));
             ImageView icon=new ImageView(Main.this);
-            icon.setBackground(surface(danger?0xffffebe9:accent.tint,0,11));
+            icon.setBackground(surface(danger?colors.alertTint:accent.tint,0,11));
             icon.setPadding(dp(8),dp(8),dp(8),dp(8));icon.setImageDrawable(new FieldIcon(glyph,tone));
             row.addView(icon,new LinearLayout.LayoutParams(dp(36),dp(36)));
             LinearLayout labels=style.column();labels.setPadding(dp(12),0,dp(6),0);
             TextView label=text(title,16);label.setTypeface(Typeface.create("sans-serif-medium",0));
-            if(danger)label.setTextColor(ALERT);labels.addView(label);
-            if(detail!=null)labels.addView(style.label(detail,13,SUBTLE),style.gap(3,0));
+            if(danger)label.setTextColor(colors.alert);labels.addView(label);
+            if(detail!=null)labels.addView(style.label(detail,13,colors.subtle),style.gap(3,0));
             row.addView(labels,style.flex());
             if(glyph==FieldIcon.PALETTE){
-                View sample=new View(Main.this);sample.setBackground(surface(accent.selected,BORDER,12));
+                View sample=new View(Main.this);sample.setBackground(surface(accent.selected,colors.border,12));
                 row.addView(sample,new LinearLayout.LayoutParams(dp(22),dp(22)));
             }else{
                 ImageView arrow=new ImageView(Main.this);
-                arrow.setImageDrawable(new FieldIcon(FieldIcon.CHEVRON,SUBTLE));
+                arrow.setImageDrawable(new FieldIcon(FieldIcon.CHEVRON,colors.subtle));
                 row.addView(arrow,new LinearLayout.LayoutParams(dp(18),dp(18)));
             }
             row.setContentDescription(detail==null?title:title+". "+detail);
@@ -436,6 +443,7 @@ public final class Main extends Activity {
     private void showSettings(){
         ActionPanel menu=new ActionPanel("Settings");
         menu.add(FieldIcon.TABLET,"Device mode",tabletMode?"Tablet (reporting)":"Dashboard",this::confirmDeviceMode);
+        menu.add(FieldIcon.MOON,"Appearance",appearance.label,this::chooseAppearance);
         menu.add(FieldIcon.PALETTE,"Accent color",AccentPalette.hex(accent.selected),this::chooseAccent);
         if(tabletMode){
             menu.add(FieldIcon.NOTIFICATIONS,"Notification settings",null,this::openNotificationSettings);
@@ -448,6 +456,19 @@ public final class Main extends Activity {
         menu.divide();
         menu.add(FieldIcon.ALERT,"Reset app data","This device only",this::confirmReset);
         menu.show();
+    }
+
+    private void chooseAppearance(){
+        Appearance[] modes=Appearance.values();
+        String[] names=new String[modes.length];
+        for(int i=0;i<modes.length;i++)names[i]=modes[i].label;
+        panel().setTitle("Appearance").setSingleChoiceItems(names,appearance.ordinal(),(dialog,index)->{
+            dialog.dismiss();
+            if(modes[index]==appearance)return;
+            if(updateBusy){message("Wait for the update check or download to finish, then change appearance.");return;}
+            p.edit().putString(Appearance.KEY,modes[index].name()).apply();
+            recreate();
+        }).setNegativeButton("Cancel",null).show();
     }
 
     private void confirmDeviceMode(){
@@ -502,7 +523,7 @@ public final class Main extends Activity {
             channel.addView(label);
             sliders[i]=new SeekBar(this);sliders[i].setMax(255);sliders[i].setContentDescription(names[i]);
             channel.addView(sliders[i],new LinearLayout.LayoutParams(0,dp(48),1));
-            labels[i]=style.label("255",13,SUBTLE);labels[i].setTypeface(Typeface.MONOSPACE);
+            labels[i]=style.label("255",13,colors.subtle);labels[i].setTypeface(Typeface.MONOSPACE);
             labels[i].setGravity(Gravity.END);labels[i].setMinEms(3);channel.addView(labels[i]);
             content.addView(channel);
         }
@@ -516,11 +537,11 @@ public final class Main extends Activity {
         iconRow.addView(iconPreview,new LinearLayout.LayoutParams(dp(44),dp(44)));
         TextView iconLabel=text("",15);
         iconLabel.setPadding(dp(10),0,0,0);iconRow.addView(iconLabel,new LinearLayout.LayoutParams(0,-2,1));
-        iconRow.setBackground(surface(SURFACE,0,14));
+        iconRow.setBackground(surface(colors.surface,0,14));
         iconRow.setPadding(dp(12),dp(10),dp(12),dp(10));
         content.addView(iconRow);
         TextView iconNote=text("Some launchers may need you to add the home-screen icon again.",13);
-        iconNote.setTextColor(SUBTLE);iconNote.setPadding(0,dp(10),0,0);content.addView(iconNote);
+        iconNote.setTextColor(colors.subtle);iconNote.setPadding(0,dp(10),0,0);content.addView(iconNote);
         LauncherPalette[] shownIcon={null};
         java.util.function.IntConsumer syncIcon=color->{
             LauncherPalette preset=launcherPreset(color,matchIcon.isChecked());
@@ -537,8 +558,8 @@ public final class Main extends Activity {
         java.util.function.IntConsumer syncPreview=color->{
             updating[0]=true;
             syncIcon.accept(color);
-            AccentPalette sample=new AccentPalette(color);
-            preview.setBackground(surface(sample.selected,BORDER,14));style.toggle(matchIcon,sample);
+            AccentPalette sample=new AccentPalette(color,colors);
+            preview.setBackground(surface(sample.selected,colors.border,14));style.toggle(matchIcon,sample);
             ColorStateList sliderTint=ColorStateList.valueOf(sample.foreground);
             for(int i=0;i<3;i++){
                 int value=(color >>> shifts[i]) & 255;
@@ -596,7 +617,7 @@ public final class Main extends Activity {
                 }catch(SecurityException ignored){}
                 message("Could not reset app data. Use Android Settings → Apps → Tablet Manager → Storage.");
             }).create();
-        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(0xff9b3416));
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(colors.alert));
         dialog.show();
     }
 
@@ -631,9 +652,9 @@ public final class Main extends Activity {
         input.setHint("6–16 characters");
         input.setText(tablet?p.getString("key",""):dashboardCode());
         content.addView(input,style.gap(12,0));
-        content.addView(style.label("Use A–Z, a–z, 0–9, - or _. Codes are case-sensitive.",13,SUBTLE),style.gap(6,0));
+        content.addView(style.label("Use A–Z, a–z, 0–9, - or _. Codes are case-sensitive.",13,colors.subtle),style.gap(6,0));
         content.addView(style.label("Shorter codes (6–15) require updated devices and are read-only. "
-            +"Pair by QR for Stay awake. Generated 16-character codes are stronger.",14,SUBTLE),style.gap(12,0));
+            +"Pair by QR for Stay awake. Generated 16-character codes are stronger.",14,colors.subtle),style.gap(12,0));
         ScrollView scroll=new ScrollView(this);scroll.addView(content);
         AlertDialog.Builder builder=panel().setTitle("Event code").setView(scroll)
             .setNegativeButton("Cancel",null).setPositiveButton("Save",null);
@@ -730,8 +751,8 @@ public final class Main extends Activity {
             qr.setImageDrawable(qrDrawable(setup.encode(),576));
             qr.setContentDescription("Private dashboard setup QR code");
             content.addView(qr,new LinearLayout.LayoutParams(-1,dp(280)));
-            TextView privacy=style.label("Only share with someone you trust. This copies pairings, any event code and access to authorized Stay awake controls.",14,SUBTLE);
-            privacy.setBackground(surface(SURFACE,0,13));privacy.setPadding(dp(12),dp(12),dp(12),dp(12));
+            TextView privacy=style.label("Only share with someone you trust. This copies pairings, any event code and access to authorized Stay awake controls.",14,colors.subtle);
+            privacy.setBackground(surface(colors.surface,0,13));privacy.setPadding(dp(12),dp(12),dp(12),dp(12));
             content.addView(privacy);
             AlertDialog dialog=panel().setTitle("Add another dashboard")
                 .setView(scroll).setPositiveButton("Done",null).create();
@@ -901,10 +922,10 @@ public final class Main extends Activity {
             boolean discovered=Selection.picked(discoveredSlots(current),tablet);
             LinearLayout details=style.column();
             details.addView(heading(TabletNames.withSlot(tablet,name),16));
-            details.addView(style.label(discovered?"Discovered":"Paired, not seen",13,SUBTLE),style.gap(3,0));
+            details.addView(style.label(discovered?"Discovered":"Paired, not seen",13,colors.subtle),style.gap(3,0));
             details.setPadding(0,dp(8),dp(4),dp(8));row.addView(details,style.flex());
             Button forget=new Button(this);
-            forget.setText("Forget");style.button(forget,Color.TRANSPARENT,ALERT,0,accent);
+            forget.setText("Forget");style.button(forget,Color.TRANSPARENT,colors.alert,0,accent);
             forget.setContentDescription("Forget tablet "+tablet+": "+name);
             row.addView(forget,new LinearLayout.LayoutParams(-2,-2));
             forget.setOnClickListener(v->panel()
@@ -1083,7 +1104,7 @@ public final class Main extends Activity {
         historyBackButton=action("Dashboard",this::closeHistory);
         page.addView(historyBackButton,new LinearLayout.LayoutParams(-2,-2));
         page.addView(heading("Battery history",27),style.gap(16,6));
-        TextView caption=style.label("Drag across a graph to inspect a reading. Dashes mark missing data.",14,SUBTLE);
+        TextView caption=style.label("Drag across a graph to inspect a reading. Dashes mark missing data.",14,colors.subtle);
         page.addView(caption,style.gap(0,14));
         LinearLayout ranges=style.row();style.rail(ranges);page.addView(ranges);
         Button[] rangeButtons=new Button[3];historyRangeButtons=rangeButtons;
@@ -1185,12 +1206,12 @@ public final class Main extends Activity {
             if(copies[series.slot]>1)title+="  ·  …"+series.device.substring(Math.max(0,series.device.length()-4));
             BatteryHistory.Point last=points.get(points.size()-1);
             LinearLayout header=style.row();header.addView(heading(title,17),style.flex());
-            TextView level=heading(last.percent+"%",22);level.setTextColor(BatteryLevelColor.forPercent(last.percent));
+            TextView level=heading(last.percent+"%",22);level.setTextColor(colors.battery(last.percent));
             level.setContentDescription("Last recorded level: "+last.percent+" percent");
             header.addView(level);card.addView(header);
-            TextView reading=style.label("Last reading at "+clock.format(new Date(last.time)),14,SUBTLE);
+            TextView reading=style.label("Last reading at "+clock.format(new Date(last.time)),14,colors.subtle);
             card.addView(reading,style.gap(3,7));
-            BatteryPlot plot=new BatteryPlot(this,points,start,end,reading,accent.foreground);
+            BatteryPlot plot=new BatteryPlot(this,points,start,end,reading,accent.foreground,colors);
             historyPlots.add(plot);
             card.addView(plot,new LinearLayout.LayoutParams(-1,dp(156)));
         }
@@ -1198,7 +1219,7 @@ public final class Main extends Activity {
             TextView empty=text(mask==0?"No tablets selected. Choose tablets on the dashboard first.":
                 "No readings in this time range. Start the dashboard and leave it open to collect readings.",15);
             empty.setPadding(dp(14),dp(14),dp(14),dp(14));
-            empty.setBackground(surface(Color.WHITE,BORDER,17));historyRows.addView(empty,style.gap(14,0));
+            empty.setBackground(surface(colors.card,colors.border,17));historyRows.addView(empty,style.gap(14,0));
         }
     }
     private final Runnable pollTick=new Runnable(){public void run(){
@@ -1361,7 +1382,7 @@ public final class Main extends Activity {
         for(int i=1;i<=16;i++){if(!Selection.picked(selection&visibleMask,i))continue;slots.add(i);if(copies[i]>0){online++;if(selected[i].data.level<=20&&!selected[i].data.plugged)low++;}}
         summary.setVisibility(slots.isEmpty()?View.GONE:View.VISIBLE);
         onlineValue.setText(String.valueOf(online));
-        lowValue.setText(String.valueOf(low));lowValue.setTextColor(low>0?ALERT:INK);
+        lowValue.setText(String.valueOf(low));lowValue.setTextColor(low>0?colors.alert:colors.ink);
         offlineValue.setText(String.valueOf(slots.size()-online));
         String info=slots.isEmpty()&&visibleMask!=0?"No tablets selected. Open the menu to choose tablets.":
             online==0?discoveryStatus:"";
@@ -1393,9 +1414,9 @@ public final class Main extends Activity {
         boolean fresh=peer!=null&&copies==1;
         boolean low=fresh&&peer.data.level<=20&&!peer.data.plugged;
         boolean warn=peer!=null&&(!fresh||low);
-        int levelColor=fresh?BatteryLevelColor.forPercent(peer.data.level):SUBTLE;
+        int levelColor=fresh?colors.battery(peer.data.level):colors.subtle;
         LinearLayout card=style.column();style.card(card);
-        if(warn)card.setBackground(surface(Color.WHITE,0xffe9b6b1,17));
+        if(warn)card.setBackground(surface(colors.card,colors.alertBorder,17));
         LinearLayout header=style.row();
         TextView title=heading(TabletNames.withSlot(slot,tabletName(code,slot)),17);
         title.setPadding(0,0,dp(12),0);header.addView(title,style.flex());
@@ -1403,14 +1424,14 @@ public final class Main extends Activity {
         level.setTextColor(levelColor);level.setFontFeatureSettings("tnum");
         header.addView(level);card.addView(header);
         if(peer==null){
-            card.addView(style.label("Not seen yet",14,SUBTLE),style.gap(5,0));
+            card.addView(style.label("Not seen yet",14,colors.subtle),style.gap(5,0));
             return card;
         }
         Protocol.Reading data=peer.data;
         if(fresh){
             // The bar conveys the same percentage as the text and is decorative for TalkBack.
             FrameLayout track=new FrameLayout(this);
-            track.setBackground(surface(RAIL,0,4));
+            track.setBackground(surface(colors.rail,0,4));
             track.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             android.graphics.drawable.ClipDrawable fill=new android.graphics.drawable.ClipDrawable(
                 surface(levelColor,0,4),Gravity.START,android.graphics.drawable.ClipDrawable.HORIZONTAL);
@@ -1421,26 +1442,26 @@ public final class Main extends Activity {
         }
         String alert=copies>1?"Duplicate slot  ·  ":!fresh?"Stale  ·  ":low?"Low battery  ·  ":"";
         String prefix=alert+(data.plugged?"Plugged in":"On battery")+"  ·  ";
-        TextView detail=style.label("",14,warn?ALERT:SUBTLE);
+        TextView detail=style.label("",14,warn?colors.alert:colors.subtle);
         AgeLabel age=new AgeLabel(detail,peer.seen,prefix,"");
         ageLabels.add(age);age.update(now);card.addView(detail,style.gap(4,0));
 
         if(fresh&&peer.present&&peer.address!=null){
             String transport=AwakeProtocol.transportLabel(peer.transport);
-            TextView network=style.label(transport+"  ·  "+peer.address.getHostAddress(),13,SUBTLE);
+            TextView network=style.label(transport+"  ·  "+peer.address.getHostAddress(),13,colors.subtle);
             if(peer.transport==AwakeProtocol.ETHERNET||peer.transport==AwakeProtocol.WIFI)
-                style.glyph(network,peer.transport==AwakeProtocol.ETHERNET?FieldIcon.ETHERNET:FieldIcon.WIFI,SUBTLE,17);
+                style.glyph(network,peer.transport==AwakeProtocol.ETHERNET?FieldIcon.ETHERNET:FieldIcon.WIFI,colors.subtle,17);
             network.setGravity(Gravity.CENTER_VERTICAL);
             card.addView(network,style.gap(5,0));
         }
         String change=peer.runtime.changeLabel(now,fresh);
         String estimate=BatteryRuntime.label(peer.runtime.minutesLeft(now,fresh));
-        if(!change.isEmpty())card.addView(style.label(change,13,SUBTLE),style.gap(5,0));
-        if(!estimate.isEmpty())card.addView(style.label(estimate,14,INK),style.gap(5,0));
+        if(!change.isEmpty())card.addView(style.label(change,13,colors.subtle),style.gap(5,0));
+        if(!estimate.isEmpty())card.addView(style.label(estimate,14,colors.ink),style.gap(5,0));
         if(peer.awakeState==AwakeProtocol.UNSUPPORTED)return card;
         if(!DashboardAwakePolicy.showSwitch(data.plugged,peer.awakeState)){
             TextView info=style.label(data.plugged?"Android manages timeout on power":
-                "Pair by QR to control Stay awake",13,SUBTLE);
+                "Pair by QR to control Stay awake",13,colors.subtle);
             card.addView(info,style.gap(8,0));return card;
         }
         Switch awake=new Switch(this);style.toggle(awake,accent);

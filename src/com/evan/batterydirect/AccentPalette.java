@@ -5,17 +5,28 @@ import java.util.Locale;
 /** Keeps the selected RGB color separate from tones used for legible controls. */
 final class AccentPalette {
     static final int DEFAULT=0xff126a73;
-    final int selected, foreground, tint, ripple;
+    final int selected, foreground, tint, ripple, onForeground;
 
     AccentPalette(int rgb) {
+        this(rgb,UiColors.LIGHT);
+    }
+
+    AccentPalette(int rgb,UiColors colors) {
         selected=0xff000000 | rgb;
-        tint=mix(0xffffffff,selected,0.12);
+        tint=mix(colors.card,selected,colors.dark?0.15:0.12);
         int candidate=selected;
         // Match the contrast requirement for small text on the tinted accent surface.
-        for(int i=5;Math.min(contrast(candidate,tint),contrast(candidate,0xfff3f6fb))<4.5 && i<=100;i+=5)
-            candidate=mix(selected,0xff000000,i/100.0);
+        for(int i=5;i<=100 && minimumContrast(candidate,colors,tint)<4.5;i+=5)
+            candidate=mix(selected,colors.dark?0xffffffff:0xff000000,i/100.0);
         foreground=candidate;
+        onForeground=contrast(foreground,0xffffffff)>=4.5?0xffffffff:0xff000000;
         ripple=0x22000000 | (candidate & 0xffffff);
+    }
+
+    private static double minimumContrast(int color,UiColors colors,int tint){
+        double result=Math.min(contrast(color,tint),
+            Math.min(contrast(color,colors.surface),contrast(color,colors.card)));
+        return colors.dark?result:Math.min(result,contrast(color,0xfff3f6fb));
     }
 
     static Integer parse(String value) {
