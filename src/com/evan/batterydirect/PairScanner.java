@@ -6,9 +6,12 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
 import android.hardware.Camera;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.View;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import java.io.IOException;
 import java.util.List;
@@ -30,12 +33,22 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
         AccentPalette accent = new AccentPalette(getSharedPreferences("setup", MODE_PRIVATE)
                 .getInt("accent_rgb", AccentPalette.DEFAULT));
-        getWindow().setStatusBarColor(ScannerView.BACKGROUND);
-        getWindow().setNavigationBarColor(ScannerView.BACKGROUND);
+        getWindow().setStatusBarColor(FieldUi.SURFACE);
+        getWindow().setNavigationBarColor(FieldUi.SURFACE);
         SurfaceView preview = new SurfaceView(this);
         preview.getHolder().addCallback(this);
         scanner = new ScannerView(this, preview, accent, this::finish);
         setContentView(scanner);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController bars = getWindow().getInsetsController();
+            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (bars != null) bars.setSystemBarsAppearance(light, light);
+        } else {
+            View decor = getWindow().getDecorView();
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility() |
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
     }
 
     @Override protected void onResume() {

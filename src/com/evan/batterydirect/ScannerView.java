@@ -22,10 +22,8 @@ import android.widget.TextView;
 
 /** Presentation only. The camera still sends the entire unmodified preview to the decoder. */
 final class ScannerView extends LinearLayout {
-    static final int BACKGROUND = 0xff0c1625;
-    private static final int WARNING = 0xffffc67e;
     private static final long WARNING_MS = 2200;
-    private final int highlight;
+    private final AccentPalette accent;
     private final Guide guide;
     private final ImageView symbol;
     private final TextView prompt;
@@ -34,11 +32,12 @@ final class ScannerView extends LinearLayout {
 
     ScannerView(Context context, SurfaceView preview, AccentPalette accent, Runnable back) {
         super(context);
+        this.accent = accent;
         FieldUi ui = new FieldUi(context);
         Configuration config = getResources().getConfiguration();
         boolean wide = config.screenWidthDp > config.screenHeightDp;
         setOrientation(wide ? HORIZONTAL : VERTICAL);
-        setBackgroundColor(BACKGROUND);
+        setBackgroundColor(FieldUi.SURFACE);
         if (Build.VERSION.SDK_INT >= 35) {
             setOnApplyWindowInsetsListener((view, insets) -> {
                 android.graphics.Insets safe = insets.getInsets(
@@ -48,12 +47,8 @@ final class ScannerView extends LinearLayout {
             });
         }
 
-        // Keep dark custom accents legible against the camera shade.
-        int rgb = accent.selected;
-        highlight = AccentPalette.contrast(rgb, FieldUi.INK) >= 4.5 ? rgb :
-            Color.rgb(128 + Color.red(rgb)/2, 128 + Color.green(rgb)/2, 128 + Color.blue(rgb)/2);
         FrameLayout finder = new FrameLayout(context);
-        guide = new Guide(context, ui, highlight);
+        guide = new Guide(context, ui, accent.selected);
         preview.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         finder.addView(preview, new FrameLayout.LayoutParams(-1, -1));
         finder.addView(guide, new FrameLayout.LayoutParams(-1, -1));
@@ -61,15 +56,15 @@ final class ScannerView extends LinearLayout {
         LinearLayout header = ui.row();
         header.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
         ImageButton close = new ImageButton(context);
-        close.setBackground(ui.touch(0xff22334a, 0xff394b63, 24, accent));
-        close.setImageDrawable(new FieldIcon(FieldIcon.BACK, Color.WHITE));
+        close.setBackground(ui.touch(accent.tint, FieldUi.BORDER, 24, accent));
+        close.setImageDrawable(new FieldIcon(FieldIcon.BACK, accent.foreground));
         close.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
         close.setContentDescription("Back to dashboard");
         close.setTooltipText("Back to dashboard");
         close.setOnClickListener(v -> back.run());
         header.addView(close, new LayoutParams(ui.dp(48), ui.dp(48)));
         TextView title = ui.heading("Scan QR code", 21);
-        title.setTextColor(Color.WHITE);
+        title.setTextColor(accent.foreground);
         title.setPadding(ui.dp(14), 0, 0, 0);
         header.addView(title, ui.flex());
 
@@ -84,13 +79,13 @@ final class ScannerView extends LinearLayout {
             }
         };
         LinearLayout card = wide ? ui.column() : ui.row();
-        card.setBackground(ui.shape(FieldUi.INK, 0xff293b52, 19));
+        card.setBackground(ui.shape(Color.WHITE, FieldUi.BORDER, 19));
         card.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
         symbol = new ImageView(context);
         symbol.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        symbol.setBackground(ui.shape(0xff22334a, 0, 13));
+        symbol.setBackground(ui.shape(accent.tint, 0, 13));
         symbol.setPadding(ui.dp(9), ui.dp(9), ui.dp(9), ui.dp(9));
-        symbol.setImageDrawable(new ToolbarIcon(true, highlight));
+        symbol.setImageDrawable(new ToolbarIcon(true, accent.foreground));
         card.addView(symbol, new LayoutParams(ui.dp(44), ui.dp(44)));
         LinearLayout copy = ui.column();
         if (!wide && (config.screenWidthDp < 350 || config.fontScale > 1.25f)) {
@@ -99,10 +94,9 @@ final class ScannerView extends LinearLayout {
             copy.setPadding(wide ? 0 : ui.dp(14), wide ? ui.dp(12) : 0, 0, 0);
         }
         prompt = ui.heading("Opening camera…", 18);
-        prompt.setTextColor(Color.WHITE);
         prompt.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         copy.addView(prompt);
-        TextView detail = ui.label("Scan a tablet to pair it, or another dashboard to copy its setup.", 15, 0xffc7d3e4);
+        TextView detail = ui.label("Scan a tablet to pair it, or another dashboard to copy its setup.", 15, FieldUi.SUBTLE);
         copy.addView(detail, ui.gap(5, 0));
         card.addView(copy, wide ? new LayoutParams(-1, -2) : ui.flex());
         instructions.addView(card, new FrameLayout.LayoutParams(-1, -2));
@@ -134,31 +128,33 @@ final class ScannerView extends LinearLayout {
 
     private void setWarning(boolean show) {
         warning = show;
-        guide.setTone(show ? WARNING : highlight);
-        prompt.setTextColor(show ? WARNING : Color.WHITE);
+        guide.setTone(show ? FieldUi.ALERT : accent.selected);
+        prompt.setTextColor(show ? FieldUi.ALERT : FieldUi.INK);
         prompt.setText(show ? "Unrecognized QR code" : "Center the QR code");
-        symbol.setImageDrawable(show ? new FieldIcon(FieldIcon.ALERT, WARNING) : new ToolbarIcon(true, highlight));
+        symbol.setImageDrawable(show ? new FieldIcon(FieldIcon.ALERT, FieldUi.ALERT) : new ToolbarIcon(true, accent.foreground));
     }
 
-    /** The opening is transparent. Only the area around it is dimmed. */
+    /** A light veil outside the frame leaves the code itself completely unobstructed. */
     private static final class Guide extends View {
         private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path shade = new Path(), corner = new Path();
         private final RectF frame = new RectF();
         private final FieldUi ui;
         private float radius;
-        private int tone;
+        private int tone, outline;
 
         Guide(Context context, FieldUi ui, int tone) {
             super(context);
             this.ui = ui;
-            this.tone = tone;
+            setTone(tone);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             ink.setStrokeCap(Paint.Cap.ROUND);
         }
 
         void setTone(int color) {
+            // Preserve the exact chosen RGB. Give it a contrasting edge against any camera image.
             tone = color;
+            outline = AccentPalette.contrast(color, Color.WHITE) >= 3 ? Color.WHITE : FieldUi.INK;
             invalidate();
         }
 
@@ -180,16 +176,15 @@ final class ScannerView extends LinearLayout {
 
         @Override protected void onDraw(Canvas canvas) {
             ink.setStyle(Paint.Style.FILL);
-            ink.setColor(0x9e06101d);
+            ink.setColor(0x2bf4f6f9);
             canvas.drawPath(shade, ink);
             ink.setStyle(Paint.Style.STROKE);
-            ink.setColor(0x77ffffff);
+            ink.setColor((tone & 0x00ffffff) | 0x80000000);
             ink.setStrokeWidth(ui.dp(1));
             canvas.drawRoundRect(frame, radius, radius, ink);
             canvas.save();
             for (int n = 0; n < 4; n++) {
-                // A dark keyline keeps the corners visible even against a white tablet screen.
-                ink.setColor(0xbb07101e);
+                ink.setColor(outline);
                 ink.setStrokeWidth(ui.dp(8));
                 canvas.drawPath(corner, ink);
                 ink.setColor(tone);
