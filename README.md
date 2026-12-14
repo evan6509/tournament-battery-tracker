@@ -27,6 +27,8 @@ The QR copies the first phone’s pairings, event code (if configured), and sele
 
 ### Appearance and settings
 
+Open **Menu → Settings → Appearance** to choose **Light**, **Dark**, or **Follow system** on this device. Light is the default. The setting also applies to history, dialogs, and the QR scanner controls. The camera preview and scannable black-on-white QR codes are unchanged.
+
 To change this device’s accent, open **Menu → Settings → Accent color**. Use the RGB sliders or enter a six-digit hex color. The battery warning colors do not change. **Match launcher icon** is on by default and switches the home-screen/app-drawer icon to the closest preset; the app keeps the exact hex color. Turn it off to keep the original teal icon. Some Android launchers may cache the old icon or require you to re-add the home-screen shortcut. Android’s own themed icons can override these colors.
 
 ### Reset app data

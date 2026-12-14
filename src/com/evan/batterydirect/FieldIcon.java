@@ -7,7 +7,7 @@ import android.graphics.drawable.Drawable;
 final class FieldIcon extends Drawable {
     static final int HISTORY=1, BACK=2, TABLET=3, LINK=4, COPY=5, RETRY=6, SETTINGS=7,
         PALETTE=8, EDIT=9, KEY=10, ALERT=11, NOTIFICATIONS=12, CHEVRON=13, BATTERY=14,
-        WIFI=15, ETHERNET=16, PLUS=17, LOCK=18, CLOSE=19;
+        WIFI=15, ETHERNET=16, PLUS=17, LOCK=18, CLOSE=19, MOON=20;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int type;
     FieldIcon(int type,int color){
@@ -34,6 +34,12 @@ final class FieldIcon extends Drawable {
             case SETTINGS:
                 line(c,3,7,6,7);c.drawCircle(9,7,3,paint);line(c,12,7,21,7);
                 line(c,3,17,12,17);c.drawCircle(15,17,3,paint);line(c,18,17,21,17);break;
+            case MOON:
+                Path moon=new Path();moon.moveTo(20.5f,15);
+                moon.cubicTo(17,22,7,22.5f,3.8f,15.5f);
+                moon.cubicTo(.8f,9,5.3f,3,12,3);
+                moon.cubicTo(8.9f,8.3f,12.7f,16.2f,20.5f,15);
+                moon.close();c.drawPath(moon,paint);break;
             case PALETTE:
                 c.drawCircle(12,12,9,paint);c.drawCircle(9,9,1,paint);
                 c.drawCircle(15,9,1,paint);c.drawCircle(12,15,1,paint);break;

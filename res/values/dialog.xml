@@ -6,4 +6,21 @@
         <item name="android:textColorSecondary">#526479</item>
         <item name="android:colorAccent">#126A73</item>
     </style>
+    <style name="ManagerDialogDark" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_background_dark</item>
+        <item name="android:backgroundDimAmount">0.55</item>
+        <item name="android:textColorPrimary">#EEF3FA</item>
+        <item name="android:textColorSecondary">#AEBED0</item>
+        <item name="android:colorAccent">#8ED8DE</item>
+    </style>
+    <style name="ManagerLight" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F4F6F9</item>
+        <item name="android:colorAccent">#126A73</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <style name="ManagerDark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#111821</item>
+        <item name="android:colorAccent">#8ED8DE</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
 </resources>

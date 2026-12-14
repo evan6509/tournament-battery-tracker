@@ -29,25 +29,30 @@ public final class PairScanner extends Activity implements SurfaceHolder.Callbac
     private boolean resumed, finished;
 
     @Override public void onCreate(Bundle state) {
+        android.content.SharedPreferences prefs=getSharedPreferences("setup",MODE_PRIVATE);
+        Appearance appearance=Appearance.saved(prefs.getString(Appearance.KEY,null));
+        boolean systemDark=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                ==android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        UiColors colors=appearance.isDark(systemDark)?UiColors.DARK:UiColors.LIGHT;
+        setTheme(colors.dark?R.style.ManagerDark:R.style.ManagerLight);
         super.onCreate(state);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
-        AccentPalette accent = new AccentPalette(getSharedPreferences("setup", MODE_PRIVATE)
-                .getInt("accent_rgb", AccentPalette.DEFAULT));
-        getWindow().setStatusBarColor(FieldUi.SURFACE);
-        getWindow().setNavigationBarColor(FieldUi.SURFACE);
+        AccentPalette accent = new AccentPalette(prefs.getInt("accent_rgb", AccentPalette.DEFAULT),colors);
+        getWindow().setStatusBarColor(colors.surface);
+        getWindow().setNavigationBarColor(colors.surface);
         SurfaceView preview = new SurfaceView(this);
         preview.getHolder().addCallback(this);
-        scanner = new ScannerView(this, preview, accent, this::finish);
+        scanner = new ScannerView(this, preview, accent, colors, this::finish);
         setContentView(scanner);
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController bars = getWindow().getInsetsController();
             int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
                     WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            if (bars != null) bars.setSystemBarsAppearance(light, light);
+            if (bars != null) bars.setSystemBarsAppearance(colors.dark?0:light, light);
         } else {
             View decor = getWindow().getDecorView();
-            decor.setSystemUiVisibility(decor.getSystemUiVisibility() |
-                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            int light=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility((decor.getSystemUiVisibility()&~light)|(colors.dark?0:light));
         }
     }
 
