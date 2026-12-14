@@ -1387,6 +1387,12 @@ public final class Main extends Activity {
         String info=slots.isEmpty()&&visibleMask!=0?"No tablets selected. Open the menu to choose tablets.":
             online==0?discoveryStatus:"";
         status.setVisibility(info.isEmpty()?View.GONE:View.VISIBLE);
+        LinearLayout.LayoutParams statusLayout=(LinearLayout.LayoutParams)status.getLayoutParams();
+        int statusTopMargin=slots.isEmpty()?0:dp(12);
+        if(statusLayout.topMargin!=statusTopMargin){
+            statusLayout.topMargin=statusTopMargin;
+            status.setLayoutParams(statusLayout);
+        }
         status.setText(info);
         // Use the same freshness rule as the summary. A cached level must not outrank a live reading.
         slots.sort(Comparator.comparingInt((Integer i)->copies[i]==0?Integer.MAX_VALUE:selected[i].data.level)
