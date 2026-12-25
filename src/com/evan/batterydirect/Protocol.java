@@ -2,6 +2,7 @@ package com.evan.batterydirect;
 
 import java.io.*;
 import java.net.*;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.Base64;
@@ -44,9 +45,15 @@ final class Protocol {
         if(slot<1||slot>16||level>100||label.length()>48||delta < -100||delta>101)throw new IOException("Invalid battery reading");
         return new Reading(slot,level,plugged,label,delta);
     }
+    // Hand each message to TCP whole. In pieces, the kernel holds back everything after
+    // the first until the other device acknowledges it, which it may delay by 40 ms.
+    static void writeHello(DataOutputStream out,int magic,byte[] challenge) throws IOException{
+        out.write(ByteBuffer.allocate(4+challenge.length).putInt(magic).put(challenge).array());out.flush();
+    }
     static void writeFrame(DataOutputStream out,String key,byte[] context,byte[] payload) throws Exception{
         byte[] iv=nonce(), encrypted=cipher(Cipher.ENCRYPT_MODE,key,iv,context).doFinal(payload);
-        out.write(iv);out.writeShort(encrypted.length);out.write(encrypted);out.flush();
+        out.write(ByteBuffer.allocate(iv.length+2+encrypted.length)
+            .put(iv).putShort((short)encrypted.length).put(encrypted).array());out.flush();
     }
     static byte[] readFrame(DataInputStream in,String key,byte[] context) throws Exception{
         byte[] iv=new byte[12];in.readFully(iv);int n=in.readUnsignedShort();
@@ -76,7 +83,7 @@ final class Protocol {
     static Reading read(InetAddress addr,int port,String key) throws Exception{
         try(Socket s=connect(addr,port)){
             DataOutputStream out=new DataOutputStream(s.getOutputStream());
-            byte[] challenge=nonce();out.writeInt(READ_MAGIC);out.write(challenge);out.flush();
+            byte[] challenge=nonce();writeHello(out,READ_MAGIC,challenge);
             DataInputStream in=new DataInputStream(s.getInputStream());
             DataInputStream body=new DataInputStream(new ByteArrayInputStream(readFrame(in,key,challenge)));
             Reading r=readReading(body);

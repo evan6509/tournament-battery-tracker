@@ -37,13 +37,18 @@ import java.util.concurrent.*;
 public final class Main extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService updates=Executors.newSingleThreadExecutor();
-    private final ExecutorService io=Executors.newFixedThreadPool(8);
+    // One thread per tablet slot in each pool, so unreachable tablets can't hold up the others
+    // and an outdated remembered address can't hold up the address discovery finds.
+    private final ExecutorService io=Executors.newFixedThreadPool(16),askers=Executors.newFixedThreadPool(16);
     private SharedPreferences p,historyPrefs;
     private BatteryHistory batteryHistory;
     private NsdManager nsd;
     private NsdManager.DiscoveryListener discovery;
     private NsdManager.ResolveListener resolve;
     private final TreeMap<String,Peer> peers=new TreeMap<>();
+    // Tablets being asked at a remembered address. They join peers once discovered or answered.
+    private final Map<String,Peer> asking=new HashMap<>();
+    private KnownAddresses knownAddresses;
     private boolean tabletMode;
     private LinearLayout tabletPairing,tabletLocalIp;
     private TextView tabletLocalIpValue;
@@ -98,14 +103,17 @@ public final class Main extends Activity {
     }
 
     private static final class Peer {
-        final NsdServiceInfo info;
+        NsdServiceInfo info;
         final int slot,wireSlot;
         final Pairing.Match route;
         boolean shadowed;
         int transport=AwakeProtocol.UNKNOWN;
         InetAddress address;
         int port;
-        boolean busy, present=true;
+        KnownAddresses.Entry asked; // The remembered address it is being asked at, if any.
+        // advertised: currently listed by discovery. A tablet that answered at a remembered
+        // address is present before discovery lists it.
+        boolean busy, present=true, advertised;
         long seen,resolveAfter;
         Protocol.Reading data;
         final BatteryRuntime runtime=new BatteryRuntime();
@@ -186,6 +194,7 @@ public final class Main extends Activity {
         if(state!=null)historyRange=Math.max(0,Math.min(RANGES.length-1,state.getInt("historyRange",1)));
         historyPrefs=getSharedPreferences("battery_history",MODE_PRIVATE);
         batteryHistory=BatteryHistory.load(historyPrefs.getString("samples",""),System.currentTimeMillis());
+        knownAddresses=KnownAddresses.load(p.getString("known_addresses",""),System.currentTimeMillis());
         FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(colors.surface);
         dashboardScroll=pageScroll();root=pageContent();dashboardScroll.addView(root);
         historyScroll=pageScroll();historyScroll.setVisibility(View.GONE);buildHistoryPage();
@@ -957,22 +966,44 @@ public final class Main extends Activity {
                 Pairing.Match match=activeRoutes.match(i.getServiceName());
                 if(match==null)return;
                 Peer known=peers.get(i.getServiceName());
-                if(known==null&&peers.size()<64)peers.put(i.getServiceName(),new Peer(i,match));
-                else if(known!=null){known.present=true;known.address=null;known.resolveAfter=0;known.legacy=false;}
+                if(known==null&&peers.size()<64){
+                    known=asking.remove(i.getServiceName());
+                    if(known==null)known=new Peer(i,match);
+                    peers.put(i.getServiceName(),known);
+                }else if(known!=null&&(known.advertised||known.address==null)){
+                    known.address=null;known.resolveAfter=0;known.legacy=false;
+                }// Otherwise it has just answered at its remembered address; no need to look it up.
+                if(known!=null){known.info=i;known.present=true;known.advertised=true;}
                 updateRouteVisibility();
                 nextResolve();
-                show();
+                showNextFrame();
             });}
             public void onServiceLost(NsdServiceInfo i){ui.post(()->{
                 if(discovery!=this)return;Peer peer=peers.get(i.getServiceName());
-                if(peer!=null){peer.present=false;peer.address=null;peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;}
+                if(peer!=null){peer.present=false;peer.advertised=false;peer.address=null;peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;}
                 updateRouteVisibility();
                 nextResolve();
-                show();
+                showNextFrame();
             });}
         };
         try{nsd.discoverServices(Protocol.TYPE,NsdManager.PROTOCOL_DNS_SD,discovery);}
         catch(RuntimeException ex){discovery=null;discoveryStatus="Could not start discovery. Check the local network.";}
+        askKnownAddresses();
+    }
+    /** Ask each tablet once where it last answered, instead of waiting for discovery to find it again. */
+    private void askKnownAddresses(){
+        for(KnownAddresses.Entry entry:knownAddresses.recent(System.currentTimeMillis())){
+            Pairing.Match match=routes.match(entry.service);
+            if(match==null||!Selection.picked(selection,match.dashboardSlot))continue;
+            Peer peer=peers.get(entry.service);
+            if(peer==null){
+                NsdServiceInfo info=new NsdServiceInfo();
+                info.setServiceName(entry.service);info.setServiceType(Protocol.TYPE);
+                peer=new Peer(info,match);peer.present=false;
+                asking.put(entry.service,peer);
+            }
+            request(peer,entry,AwakeProtocol.QUERY);
+        }
     }
     private Set<String> privateRouteIdentities(){
         Set<String> identities=new HashSet<>();
@@ -995,14 +1026,15 @@ public final class Main extends Activity {
     private void stopDiscovery(){
         epoch++;
         if(discovery!=null){NsdManager.DiscoveryListener old=discovery;discovery=null;try{nsd.stopServiceDiscovery(old);}catch(RuntimeException ignored){}}
-        for(Peer peer:peers.values()){peer.busy=false;peer.present=false;peer.shadowed=false;peer.address=null;peer.resolveAfter=0;peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;}
+        asking.clear();
+        for(Peer peer:peers.values()){peer.busy=false;peer.asked=null;peer.present=false;peer.advertised=false;peer.shadowed=false;peer.address=null;peer.resolveAfter=0;peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;}
     }
     private void stopWatch(){watch=false;stopDiscovery();}
     void nextResolve(){
         if(resolve!=null||!visible||!watch)return;
         long now=SystemClock.elapsedRealtime();
         for(Peer peer:peers.values()){
-            if(!Selection.picked(selection,peer.slot)||!peer.present||peer.shadowed||peer.address!=null||peer.resolveAfter>now)continue;
+            if(!Selection.picked(selection,peer.slot)||!peer.advertised||peer.shadowed||peer.address!=null||peer.resolveAfter>now)continue;
             final int marker=epoch;
             resolve=new NsdManager.ResolveListener(){
                 public void onResolveFailed(NsdServiceInfo i,int err){complete(null);}
@@ -1011,7 +1043,11 @@ public final class Main extends Activity {
                     if(resolve!=this)return;resolve=null;
                     if(marker==epoch&&peer.present&&!peer.shadowed){
                         if(i==null||i.getHost()==null)peer.resolveAfter=SystemClock.elapsedRealtime()+10000;
-                        else{peer.address=i.getHost();peer.port=i.getPort();poll(peer);}
+                        else if(!i.getHost().equals(peer.address)||i.getPort()!=peer.port){
+                            peer.address=i.getHost();peer.port=i.getPort();
+                            // Already being asked there? Then wait for that answer.
+                            if(peer.asked==null||!peer.asked.at(peer.address,peer.port))poll(peer);
+                        }// Otherwise it answered there while this lookup was running.
                     }
                     nextResolve();
                 });}
@@ -1022,14 +1058,23 @@ public final class Main extends Activity {
     }
     private void poll(Peer peer){
         if(!Selection.picked(selection,peer.slot)||peer.address==null||peer.busy||!peer.present||peer.shadowed)return;
-        int mark=epoch,port=peer.port,command=peer.pendingAwake;
-        InetAddress address=peer.address;
+        int command=peer.pendingAwake;
+        peer.pendingAwake=AwakeProtocol.QUERY;
+        request(peer,null,command);
+    }
+    /** Read one tablet at its resolved address, or at a remembered one when known is given. */
+    private void request(Peer peer,KnownAddresses.Entry known,int command){
+        int mark=epoch,port=known==null?peer.port:known.port;
+        InetAddress resolved=peer.address;
         String token=routes.token(peer.slot);
-        boolean legacy=peer.legacy;
-        peer.pendingAwake=AwakeProtocol.QUERY;peer.busy=true;
-        io.execute(()->{
+        boolean legacy=known==null&&peer.legacy;
+        if(known==null)peer.busy=true;else peer.asked=known;
+        (known==null?io:askers).execute(()->{
             AwakeProtocol.Result packet=null;
+            InetAddress target=resolved;
             try {
+                if(known!=null)target=known.address();
+                final InetAddress address=target;
                 if(!legacy){
                     try {packet=AwakeProtocol.request(address,port,token,peer.wireSlot,command);}
                     catch(java.io.EOFException|SocketException oldPeer){
@@ -1040,10 +1085,15 @@ public final class Main extends Activity {
                     packet=new AwakeProtocol.Result(Protocol.read(address,port,token),AwakeProtocol.UNSUPPORTED);
             }catch(Exception ignored){}
             final AwakeProtocol.Result result=packet;
+            final InetAddress asked=target;
             final long receivedAt=SystemClock.elapsedRealtime();
             ui.post(()->{
                 if(mark!=epoch)return;
-                peer.busy=false;
+                if(known==null)peer.busy=false;
+                else{
+                    peer.asked=null;
+                    if(!acceptKnownAddress(peer,known,asked,result))return;
+                }
                 if(command!=AwakeProtocol.QUERY)peer.awakeSending=false;
                 if(peer.shadowed||!Selection.picked(selection,peer.slot)){
                     peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;return;
@@ -1053,6 +1103,7 @@ public final class Main extends Activity {
                     peer.legacy=result.state==AwakeProtocol.UNSUPPORTED;
                     peer.runtime.record(receivedAt,peer.data.level,peer.data.plugged);
                     long wallTime=System.currentTimeMillis();
+                    knownAddresses.confirmed(peer.info.getServiceName(),asked,port,wallTime);
                     if(batteryHistory.record(selectionKey(code),peer.info.getServiceName(),peer.slot,
                         TabletNames.defaultName(peer.slot),wallTime,peer.data.level)){
                         historyDirty=true;
@@ -1066,16 +1117,33 @@ public final class Main extends Activity {
                 }
                 else {
                     peer.address=null;peer.resolveAfter=SystemClock.elapsedRealtime()+7500;peer.legacy=false;
+                    if(!peer.advertised)peer.present=false;
                     if(command!=AwakeProtocol.QUERY||peer.pendingAwake!=AwakeProtocol.QUERY)
                         message("Tablet #"+peer.slot+" didn’t confirm the change. Check its connection.");
                     peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;
                 }
                 if(visible&&watch){
                     if(peer.pendingAwake!=AwakeProtocol.QUERY)poll(peer);
-                    show();
+                    showNextFrame();
                 }
             });
         });
+    }
+    /** Returns whether a reply from a remembered address should be recorded as a normal reading. */
+    private boolean acceptKnownAddress(Peer peer,KnownAddresses.Entry known,InetAddress address,AwakeProtocol.Result result){
+        String service=peer.info.getServiceName();
+        boolean waiting=asking.remove(service)==peer;
+        // Discovery found it somewhere else, and that address is already being polled.
+        if(peer.address!=null&&!known.at(peer.address,peer.port))return false;
+        // It moved or is off. Discovery carries on as if it had never been asked, unless
+        // discovery gave this same address, which makes this an ordinary failed poll.
+        if(result==null||result.reading.slot!=peer.wireSlot)return peer.address!=null&&!peer.busy;
+        if(waiting&&peers.size()<64)peers.put(service,peer);
+        if(peers.get(service)!=peer)return false;
+        peer.present=true;
+        if(peer.address==null){peer.address=address;peer.port=known.port;}
+        updateRouteVisibility();
+        return true;
     }
     private void requestAwake(Peer peer,int copies,boolean on){
         if(!watch||copies!=1||peer.address==null||!peer.present||peer.shadowed||
@@ -1087,15 +1155,20 @@ public final class Main extends Activity {
         peer.awakeSending=true;poll(peer);show();
     }
     @Override public void onStart(){
-        super.onStart();visible=true;nextLocalIpRefreshAt=0;if(tabletMode)Reporter.ensureRunning(this);begin();nextHistoryRefreshAt=0;ui.post(pollTick);ui.post(displayTick);
+        super.onStart();visible=true;nextLocalIpRefreshAt=0;if(tabletMode)Reporter.ensureRunning(this);
+        // Queue the first tick ahead of any answer, so a quick tablet isn't polled twice.
+        nextHistoryRefreshAt=0;ui.post(pollTick);ui.post(displayTick);begin();
     }
     @Override public void onStop(){
         visible=false;ui.removeCallbacks(pollTick);ui.removeCallbacks(displayTick);ui.removeCallbacks(historyFlush);
-        historyScheduled=false;saveHistory();stopDiscovery();super.onStop();
+        Choreographer.getInstance().removeFrameCallback(queuedShow);showQueued=false;
+        historyScheduled=false;saveHistory();stopDiscovery();
+        p.edit().putString("known_addresses",knownAddresses.save(System.currentTimeMillis())).apply();
+        super.onStop();
     }
     @Override public void onDestroy(){
         if(Build.VERSION.SDK_INT>=33&&historyBack!=null)getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(historyBack);
-        io.shutdownNow();updates.shutdownNow();super.onDestroy();
+        io.shutdownNow();askers.shutdownNow();updates.shutdownNow();super.onDestroy();
     }
     @Override public void onBackPressed(){if(showingHistory)closeHistory();else super.onBackPressed();}
 
@@ -1362,6 +1435,13 @@ public final class Main extends Activity {
         }));
         dialog.show();
         if(draft[0]==0)dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText("Select all");
+    }
+    // Tablets are found and answer in bursts. Rebuild the cards at most once per displayed frame.
+    private boolean showQueued;
+    private final Choreographer.FrameCallback queuedShow=frame->{showQueued=false;show();};
+    private void showNextFrame(){
+        if(showQueued)return;
+        showQueued=true;Choreographer.getInstance().postFrameCallback(queuedShow);
     }
     private void show(){
         if(!watch||showingHistory)return;
