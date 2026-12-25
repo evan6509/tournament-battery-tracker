@@ -976,14 +976,14 @@ public final class Main extends Activity {
                 if(known!=null){known.info=i;known.present=true;known.advertised=true;}
                 updateRouteVisibility();
                 nextResolve();
-                show();
+                showNextFrame();
             });}
             public void onServiceLost(NsdServiceInfo i){ui.post(()->{
                 if(discovery!=this)return;Peer peer=peers.get(i.getServiceName());
                 if(peer!=null){peer.present=false;peer.advertised=false;peer.address=null;peer.pendingAwake=AwakeProtocol.QUERY;peer.awakeSending=false;}
                 updateRouteVisibility();
                 nextResolve();
-                show();
+                showNextFrame();
             });}
         };
         try{nsd.discoverServices(Protocol.TYPE,NsdManager.PROTOCOL_DNS_SD,discovery);}
@@ -1124,7 +1124,7 @@ public final class Main extends Activity {
                 }
                 if(visible&&watch){
                     if(peer.pendingAwake!=AwakeProtocol.QUERY)poll(peer);
-                    show();
+                    showNextFrame();
                 }
             });
         });
@@ -1161,6 +1161,7 @@ public final class Main extends Activity {
     }
     @Override public void onStop(){
         visible=false;ui.removeCallbacks(pollTick);ui.removeCallbacks(displayTick);ui.removeCallbacks(historyFlush);
+        Choreographer.getInstance().removeFrameCallback(queuedShow);showQueued=false;
         historyScheduled=false;saveHistory();stopDiscovery();
         p.edit().putString("known_addresses",knownAddresses.save(System.currentTimeMillis())).apply();
         super.onStop();
@@ -1434,6 +1435,13 @@ public final class Main extends Activity {
         }));
         dialog.show();
         if(draft[0]==0)dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText("Select all");
+    }
+    // Tablets are found and answer in bursts. Rebuild the cards at most once per displayed frame.
+    private boolean showQueued;
+    private final Choreographer.FrameCallback queuedShow=frame->{showQueued=false;show();};
+    private void showNextFrame(){
+        if(showQueued)return;
+        showQueued=true;Choreographer.getInstance().postFrameCallback(queuedShow);
     }
     private void show(){
         if(!watch||showingHistory)return;
