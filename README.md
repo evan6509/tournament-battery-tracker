@@ -15,6 +15,8 @@ To change modes, go to **Menu → Settings → Device mode** and confirm the swi
 
 Existing manual event-code tablets keep reporting on their previously configured slots. On the dashboard, use **Menu → Settings → Event code** to join their event. An already configured legacy tablet can use **Menu → Settings → Change legacy event code**, and it still shows a private QR. New tablets use QR pairing instead of manual numbers. A QR pairing takes precedence on its assigned dashboard slot. On the phone, **Menu → Choose tablets → Save picks** shows saved pairings and tablets the dashboard has actually seen, not unused slot placeholders. A saved pairing with no current discovery is labeled **Paired, not seen**.
 
+The dashboard remembers where each tablet last answered for up to 12 hours, on that phone only. When you reopen it, it asks those addresses straight away while discovery runs. A tablet only shows as online after it gives a new encrypted reading, and one that has moved is found by discovery as usual.
+
 The dashboard shows battery percentage, external power, stale readings, and recent percentage change. It highlights unplugged tablets at or below 20%, but doesn’t send background alerts or collect while the dashboard is closed.
 
 QR codes contain a private, random key for that tablet, not a URL, Wi-Fi password or IP address. Keep the codes private. Camera frames are decoded on the phone, without saving photos or sending them anywhere. Battery replies are encrypted and authenticated with the paired tablet’s key (or the shared event key in manual mode).
