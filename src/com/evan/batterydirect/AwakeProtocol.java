@@ -47,7 +47,7 @@ final class AwakeProtocol {
             DataInputStream in=new DataInputStream(socket.getInputStream());
             DataOutputStream out=new DataOutputStream(socket.getOutputStream());
             byte[] client=Protocol.nonce(), server=new byte[12];
-            out.writeInt(transport?TRANSPORT_MAGIC:MAGIC);out.write(client);out.flush();
+            Protocol.writeHello(out,transport?TRANSPORT_MAGIC:MAGIC,client);
             // Older reporters close immediately on an unknown magic. Never retry
             // an action after we have sent its authenticated command.
             int first;
